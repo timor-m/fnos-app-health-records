@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DOMWrapper, flushPromises, mount } from "@vue/test-utils";
 import { ref } from "vue";
 
+const confirmAsk = vi.hoisted(() => vi.fn());
 vi.mock("../src/composables/useAppContext", () => ({
   useAppContext: () => ({
     session: ref({ authenticated: true, id: "user-admin", displayName: "管理员", isAdmin: false }),
@@ -10,7 +11,7 @@ vi.mock("../src/composables/useAppContext", () => ({
     refreshReminderCount: vi.fn()
   })
 }));
-vi.mock("../src/composables/useConfirm", () => ({ useConfirm: () => ({ ask: vi.fn() }) }));
+vi.mock("../src/composables/useConfirm", () => ({ useConfirm: () => ({ ask: confirmAsk }) }));
 vi.mock("../src/composables/useToast", () => ({ useToast: () => ({ show: vi.fn() }) }));
 vi.mock("../src/composables/useScrollLock", () => ({ useScrollLock: () => {} }));
 
@@ -87,6 +88,7 @@ async function mountReview(reviewObservationId: string) {
 }
 
 beforeEach(() => {
+  confirmAsk.mockReset();
   fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input).replace('?includeDuplicateCandidates=false', '');
     if (url.includes("/api/reports/r1/original/status")) return jsonResponse({ status: "ready" });
@@ -102,6 +104,105 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   document.body.innerHTML = "";
+});
+
+function referenceInput(wrapper:ReturnType<typeof mount>,label:string) {
+  return wrapper.findAll('.observation-extra-fields label').find(node=>node.find('span').text()===label)!.get('input');
+}
+
+it('previews verified reference suggestions and updates only untouched automatic boundaries as text changes',async()=>{
+ fetchMock.mockImplementation(async(input:RequestInfo|URL)=>String(input).replace('?includeDuplicateCandidates=false','').endsWith('/api/reports/r1')?jsonResponse({...detailPayload,observations:[{...observation,referenceText:'-2--1',referenceSuggestion:{low:-2,high:-1}}]}):jsonResponse([]));
+ const wrapper=await mountReview('obs-1');
+ try{
+  expect((referenceInput(wrapper,'参考下限').element as HTMLInputElement).value).toBe('-2');
+  expect((referenceInput(wrapper,'参考上限').element as HTMLInputElement).value).toBe('-1');
+  await referenceInput(wrapper,'参考下限').setValue('-5');
+  await referenceInput(wrapper,'参考范围原文').setValue('-4--2');
+  expect((referenceInput(wrapper,'参考下限').element as HTMLInputElement).value).toBe('-5');
+  expect((referenceInput(wrapper,'参考上限').element as HTMLInputElement).value).toBe('-2');
+  await referenceInput(wrapper,'参考范围原文').setValue('男:0-1 女:1-2');
+  expect((referenceInput(wrapper,'参考下限').element as HTMLInputElement).value).toBe('-5');
+  expect((referenceInput(wrapper,'参考上限').element as HTMLInputElement).value).toBe('');
+  expect(fetchMock.mock.calls.some(([,init])=>init?.method==='PUT')).toBe(false);
+ }finally{wrapper.unmount();}
+});
+
+it('does not infer from unsafe stored references or refill a manually cleared boundary',async()=>{
+ fetchMock.mockImplementation(async(input:RequestInfo|URL)=>String(input).replace('?includeDuplicateCandidates=false','').endsWith('/api/reports/r1')?jsonResponse({...detailPayload,observations:[{...observation,referenceText:'0-1',referenceSuggestion:null,referenceReason:'参考范围 OCR 置信度不足'}]}):jsonResponse([]));
+ const wrapper=await mountReview('obs-1');
+ try{
+  expect((referenceInput(wrapper,'参考下限').element as HTMLInputElement).value).toBe('');
+  await referenceInput(wrapper,'参考范围原文').setValue('0-2');
+  expect((referenceInput(wrapper,'参考下限').element as HTMLInputElement).value).toBe('0');
+  await referenceInput(wrapper,'参考下限').setValue('');
+  await referenceInput(wrapper,'参考范围原文').setValue('0-3');
+  expect((referenceInput(wrapper,'参考下限').element as HTMLInputElement).value).toBe('');
+  expect((referenceInput(wrapper,'参考上限').element as HTMLInputElement).value).toBe('3');
+ }finally{wrapper.unmount();}
+});
+
+it.each([false,true])('reviews only selected rows after explicit confirmation, preserving selection on conflict=%s',async(conflict)=>{
+ let posts=0,body:any;
+ const rows=[{...observation,id:'a',itemName:'合成甲',manualReviewed:false},{...observation,id:'b',itemName:'合成乙',manualReviewed:false},{...observation,id:'c',itemName:'合成丙',manualReviewed:false},{...observation,id:'excluded',itemName:'人工排除项目',manualExcluded:true}];
+ fetchMock.mockImplementation(async(input:RequestInfo|URL,init?:RequestInit)=>{
+  const url=String(input).replace('?includeDuplicateCandidates=false','');
+  if(url.endsWith('/observations/review')){
+   posts++;body=JSON.parse(String(init?.body));
+   if(conflict)return new Response(JSON.stringify({message:'报告已更新，请刷新后重新选择需要核对的指标'}),{status:409,headers:{'content-type':'application/json'}});
+   return jsonResponse({...detailPayload,sourceVersion:9,observations:rows.map(o=>({...o,manualReviewed:body.observationIds.includes(o.id)}))});
+  }
+  if(url.endsWith('/api/reports/r1'))return jsonResponse({...detailPayload,observations:rows});
+  return jsonResponse([]);
+ });
+ const wrapper=mount(ReportDetail,{attachTo:document.body,props:{reportId:'r1',variant:'panel'},global:{stubs:{teleport:true,RouterLink:true,ReportNotesPanel:true,ReportProcessAssociation:true}}});
+ try{
+  await flushPromises();await flushPromises();
+  await wrapper.findAll('button').find(b=>b.text().includes('查看全部'))!.trigger('click');await flushPromises();
+  await wrapper.findAll('button').find(b=>b.text()==='多选核对')!.trigger('click');await flushPromises();
+  expect(wrapper.get('input[aria-label="核对人工排除项目"]').attributes('disabled')).toBeDefined();
+  await wrapper.get('input[aria-label="核对合成甲"]').setValue(true);await wrapper.get('input[aria-label="核对合成乙"]').setValue(true);
+  await wrapper.findAll('button').find(b=>b.text()==='确认所选')!.trigger('click');await flushPromises();
+  expect(posts).toBe(0);const confirmation=confirmAsk.mock.calls.at(-1)![0];expect(confirmation.title).toContain('2 项');
+  await confirmation.run();await flushPromises();
+  expect(posts).toBe(1);expect(body).toEqual({observationIds:['a','b'],expectedSourceVersion:7});
+  expect(wrapper.find('.observation-review-select').exists()).toBe(conflict);
+  if(conflict){expect(wrapper.text()).toContain('报告已更新');expect((wrapper.get('input[aria-label="核对合成甲"]').element as HTMLInputElement).checked).toBe(true);}
+  else expect(wrapper.findAll('.observation-manual-chip')).toHaveLength(2);
+ }finally{wrapper.unmount();}
+});
+
+it('persists manual page order, reloads it and restores automatic order without moving rows between pages',async()=>{
+ let saved:Record<string,string[]>={},revision:string|null=null;
+ const rows=[{...observation,id:'a',itemName:'合成甲',evidence:{pageId:'p1',lineIds:[],readingRegion:[.1,.1,.4,.15]}},{...observation,id:'b',itemName:'合成乙',evidence:{pageId:'p1',lineIds:[],readingRegion:[.1,.3,.4,.35]}},{...observation,id:'c',itemName:'合成丙',evidence:{pageId:'p2',lineIds:[],readingRegion:[.1,.1,.4,.15]}}];
+ const payload=()=>({...detailPayload,pages:[{id:'p1',pageNumber:1,mimeType:'image/png'},{id:'p2',pageNumber:2,mimeType:'image/png'}],observations:rows,observationDisplayOrder:{pages:saved,revision}});
+ fetchMock.mockImplementation(async(input:RequestInfo|URL,init?:RequestInit)=>{
+  const url=String(input).replace('?includeDuplicateCandidates=false','');
+  if(url.endsWith('/observations/order')){
+   const body=JSON.parse(String(init?.body));expect(body.expectedSourceVersion).toBe(7);expect(body.expectedOrderRevision).toBe(revision);
+   saved=Object.fromEntries(Object.entries(body.pages).filter(([,ids])=>(ids as string[]).length)) as Record<string,string[]>;revision=revision?'second':'first';return jsonResponse(payload());
+  }
+  if(url.endsWith('/api/reports/r1'))return jsonResponse(payload());
+  if(url.includes('/ocr'))return jsonResponse({pageId:url.includes('p1')?'p1':'p2',lines:[]});
+  return jsonResponse([]);
+ });
+ const mountOrder=async()=>{
+  const wrapper=mount(ReportDetail,{attachTo:document.body,props:{reportId:'r1',variant:'panel'},global:{stubs:{teleport:true,RouterLink:true,ReportNotesPanel:true,ReportProcessAssociation:true}}});
+  await flushPromises();await flushPromises();await wrapper.findAll('button').find(b=>b.text().includes('查看全部'))!.trigger('click');await flushPromises();
+  await wrapper.findAll('button').find(b=>b.text()==='原文顺序')!.trigger('click');await flushPromises();return wrapper;
+ };
+ let wrapper=await mountOrder();
+ try{
+  await wrapper.findAll('button').find(b=>b.text()==='调整页内顺序')!.trigger('click');await flushPromises();
+  await wrapper.get('button[aria-label="下移合成甲"]').trigger('click');await flushPromises();
+  await wrapper.findAll('button').find(b=>b.text()==='保存顺序')!.trigger('click');await flushPromises();expect(saved).toEqual({p1:['b','a']});
+  wrapper.unmount();wrapper=await mountOrder();
+  expect(wrapper.findAll('.observation-tier-section').at(0)!.findAll('.observation-title strong').map(n=>n.text())).toEqual(['合成乙','合成甲']);
+  await wrapper.findAll('button').find(b=>b.text()==='调整页内顺序')!.trigger('click');await flushPromises();
+  await wrapper.findAll('.observation-tier-section').at(0)!.findAll('button').find(b=>b.text()==='恢复自动顺序')!.trigger('click');await flushPromises();
+  await wrapper.findAll('button').find(b=>b.text()==='保存顺序')!.trigger('click');await flushPromises();
+  expect(saved).toEqual({});expect(wrapper.findAll('.observation-tier-section').at(0)!.findAll('.observation-title strong').map(n=>n.text())).toEqual(['合成甲','合成乙']);
+  expect(wrapper.findAll('.observation-tier-section').at(1)!.text()).toContain('合成丙');
+ }finally{wrapper.unmount();}
 });
 
 describe("ReportDetail 核对指标模式", () => {
@@ -277,6 +378,31 @@ describe("ReportDetail 核对指标模式", () => {
       expect(wrapper.get('.report-edit-form').text()).toContain('报告已更新');
       expect((wrapper.get('.report-edit-form input').element as HTMLInputElement).value).toBe('合成新标题');
     } finally {wrapper.unmount();}
+  });
+
+  it('未匹配原文提示归属于上次整理，可查看记录，后续批次不沿用旧提示', async () => {
+    const oldJob = {id:'ai-old',reportId:'r1',jobType:'ai_extract',status:'completed',createdAt:'2026-01-01',batchId:'old',batchKind:'manual_ai',batchStartedAt:'2026-01-01',batchSequence:1,unmatchedCandidates:3};
+    for (const state of ['partial','processing','completed']) {
+      const jobs = state === 'partial' ? [oldJob] : [{...oldJob,id:'ai-new',createdAt:'2026-01-02',batchId:'new',batchStartedAt:'2026-01-02',batchSequence:2,status:state,unmatchedCandidates:0},oldJob];
+      fetchMock.mockImplementation(async (input:RequestInfo|URL) => {
+        const url = String(input).replace('?includeDuplicateCandidates=false', '');
+        if(url.endsWith('/api/reports/r1')) return jsonResponse(detailPayload);
+        if(url.includes('/notes')) return jsonResponse([]);
+        if(url.endsWith('/jobs/ai-old/events')) return jsonResponse({job:oldJob,units:[],generalEvents:[],diagnostics:null});
+        if(url.includes('jobs')) return jsonResponse(jobs);
+        return jsonResponse({});
+      });
+      const wrapper = mount(ReportDetail,{attachTo:document.body,props:{reportId:'r1',variant:'panel'},global:{stubs:{teleport:true,RouterLink:true,ReportNotesPanel:true}}});
+      await flushPromises(); await flushPromises();
+      try {
+        expect(wrapper.text().includes('上次整理有 3 项原文未完成匹配')).toBe(state === 'partial');
+        if(state === 'partial') {
+          await wrapper.findAll('button').find(button=>button.text()==='查看待核对原文')!.trigger('click');
+          await flushPromises();
+          expect(callsTo('/jobs/ai-old/events')).toHaveLength(1);
+        }
+      } finally {wrapper.unmount();}
+    }
   });
 
   it('只展示当前待核对指标，不把历史整理诊断当作报告现状', async () => {
@@ -499,6 +625,58 @@ it('shows all tiers by original page and submits a page-bound supplement through
     expect(JSON.parse(saved![1].body)).not.toHaveProperty('measurementSite');
     expect(JSON.parse(saved![1].body)).not.toHaveProperty('measurementLaterality');
   } finally {wrapper.unmount();}
+});
+
+it.each([false,true])('unifies supplementation entry and protects bone density while processing=%s',async(processing)=>{
+ fetchMock.mockImplementation(async(input:RequestInfo|URL)=>{
+  const url=String(input).replace('?includeDuplicateCandidates=false','');
+  if(url.endsWith('/api/reports/r1'))return jsonResponse(detailPayload);
+  if(url.includes('jobs'))return jsonResponse(processing?[{id:'ai',reportId:'r1',jobType:'ai_extract',status:'processing',createdAt:'2026-01-01',batchId:'batch',batchKind:'manual_ai',batchStartedAt:'2026-01-01',batchSequence:1}]:[]);
+  return jsonResponse([]);
+ });
+ const wrapper=mount(ReportDetail,{attachTo:document.body,props:{reportId:'r1',variant:'panel'},global:{stubs:{teleport:true,RouterLink:true,ReportNotesPanel:true}}});
+ try{
+  await flushPromises();await flushPromises();
+  await wrapper.findAll('button').find(button=>button.text().includes('查看全部'))!.trigger('click');await flushPromises();
+  expect(wrapper.find('.bone-density-add-button').exists()).toBe(false);
+  expect(wrapper.find('.observation-add-type').exists()).toBe(false);
+  await wrapper.get('.observation-add-button').trigger('click');await flushPromises();
+  const type=wrapper.findAllComponents(FormSelect).find(c=>c.props('ariaLabel')==='补充指标类型')!;
+  expect(type.props('modelValue')).toBe('ordinary');
+  expect(type.props('options')).toContainEqual({value:'bone_density',label:'骨密度（按部位）',disabled:processing});
+  type.vm.$emit('change','bone_density');await flushPromises();
+  expect(wrapper.find('.bone-density-editor').exists()).toBe(!processing);
+  expect(wrapper.find('.observation-add-modal').exists()).toBe(processing);
+  expect(fetchMock.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false);
+  if(!processing){
+   await wrapper.get('.bone-density-editor button[aria-label="关闭"]').trigger('click');await flushPromises();
+   expect(wrapper.find('.bone-density-editor').exists()).toBe(false);
+   expect(wrapper.get('.observation-all-modal').attributes('inert')).toBeUndefined();
+   expect(document.activeElement).toBe(wrapper.get('.observation-add-button').element);
+   await wrapper.get('.observation-add-button').trigger('click');await flushPromises();
+   expect(wrapper.find('.observation-add-modal').exists()).toBe(true);
+  }
+ }finally{wrapper.unmount();}
+});
+
+it('asks before switching supplementation type and preserves the draft when canceled',async()=>{
+ fetchMock.mockImplementation(async(input:RequestInfo|URL)=>String(input).replace('?includeDuplicateCandidates=false','').endsWith('/api/reports/r1')?jsonResponse(detailPayload):jsonResponse([]));
+ const wrapper=mount(ReportDetail,{attachTo:document.body,props:{reportId:'r1',reviewObservationId:'obs-1',variant:'panel'},global:{stubs:{teleport:true,RouterLink:true,ReportNotesPanel:true}}});
+ try{
+  await flushPromises();await flushPromises();
+  await wrapper.get('.observation-add-button').trigger('click');await flushPromises();
+  const name=wrapper.findAll('.observation-core-fields label').find(node=>node.text()==='指标名称')!.get('input');
+  await name.setValue('合成未保存项目');
+  const type=wrapper.findAllComponents(FormSelect).find(c=>c.props('ariaLabel')==='补充指标类型')!;
+  confirmAsk.mockImplementationOnce(options=>queueMicrotask(()=>options.onCancel()));
+  type.vm.$emit('change','bone_density');await flushPromises();
+  expect(confirmAsk).toHaveBeenCalledWith(expect.objectContaining({title:'放弃未保存的修改？'}));
+  expect(wrapper.find('.bone-density-editor').exists()).toBe(false);
+  expect((name.element as HTMLInputElement).value).toBe('合成未保存项目');
+  confirmAsk.mockImplementationOnce(options=>queueMicrotask(()=>options.run()));
+  type.vm.$emit('change','bone_density');await flushPromises();
+  expect(wrapper.find('.bone-density-editor').exists()).toBe(true);
+ }finally{wrapper.unmount();}
 });
 
 it('teleports only supplementation into a separate dialog and returns editing to the existing column', async()=>{

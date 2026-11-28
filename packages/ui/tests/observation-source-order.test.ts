@@ -39,3 +39,13 @@ it('does not compare pixel OCR positions with normalized regions when the histor
  expect(sections[0].unpositionedIds.has('a')).toBe(true);
  expect(sections[0].unpositionedIds.has('manual')).toBe(false);
 });
+
+it('applies only same-page manual ids, preserves new/unlocated rows, ignores stale ids and restores automatic order',()=>{
+ const observations=[item('a'),item('b'),item('new'),item('unknown'),item('c','p2')];
+ const pages=[page('p1',1),page('p2',2)];const data={p1:ocr({a:[10,10,100,20],b:[10,40,100,50],new:[10,70,100,80]}),p2:ocr({c:[10,10,100,20]})};
+ const sections=observationSourceSections(observations,pages,data,{p1:['b','a','a','gone','c']});
+ expect(ids(sections)).toEqual(['b','a','new','unknown','c']);
+ expect(sections[0].manualOrder).toBe(true);expect(sections[1].manualOrder).toBe(false);
+ expect(sections[0].unpositionedIds.has('unknown')).toBe(true);
+ expect(ids(observationSourceSections(observations,pages,data,{p1:[]}))).toEqual(['a','b','new','unknown','c']);
+});

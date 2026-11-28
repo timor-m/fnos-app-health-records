@@ -16,7 +16,14 @@ export function normalizeOcrTableHeader(text: string): string {
     '结杲':'结果','结呆':'结果','参考范国':'参考范围',
   };
   const embedded = text.match(/^(.*?)[（(]([^()（）]+)[）)]$/);
-  if (embedded) return `${normalizeOcrTableHeader(embedded[1])}(${embedded[2]})`;
+  if (embedded) {
+    const label = normalizeOcrTableHeader(embedded[1]);
+    // A code hint describes the name column, not an extra column. Keep unit
+    // qualifiers and measurement names intact; only explicit header labels apply.
+    if (/^(项目名称|检验项目|检测项目|测定项目|项目|名称)$/.test(label)
+      && /^(英文缩写|缩写|代码)$/.test(embedded[2].replace(/\s+/g, ''))) return label;
+    return `${label}(${embedded[2]})`;
+  }
   return aliases[compact] || text.trim().replace(/(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g,'');
 }
 

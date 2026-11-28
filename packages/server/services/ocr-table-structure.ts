@@ -20,8 +20,18 @@ const nameHeader = /^(项目名称|项目|名称|参数|检验项目|检测项�
 const prefixHeader = /^(序号|缩写|英文缩写|代码)$/;
 const headerLabel = /^(项目名称|项目|名称|参数|检验项目|检测项目|测定项目|序号|缩写|英文缩写|代码|结果|本次结果|检验结果|检查结果|测定值|实测值?|测量值|单位|异常|异常标志|标志|标记|参考范围|参考值|参考区间|历史结果|上次结果|前次结果|方法|方法学|检测方法)$/;
 const administrativeLabel = /(?:姓名|日期|时间|签名|审核|医生|标本|送检|检验者|备注|声明|报告单|报告编号|仅供|仅对)/;
+const tableEndLabel = /^(?:建议与解释|建议|备注|解释|说明|报告说明)\s*[:：]?$/;
 const recognitionMarker = /^(?:[【[]\s*(?:深圳|全国)?(?:HR|R)\s*[】\]]|(?:深圳|全国)\s*HR)$/i;
-const resultText = /^(?:[↑↓▲▼⬆⬇↗↘]?\s*(?:<=|>=|[<>≤≥])?\s*[-+]?\d+(?:\s*\.\s*\d+)?(?:[eE][-+]?\d+)?(?:\s*[-~～]\s*\d+(?:\.\d+)?)?\s*[%‰↑↓▲▼⬆⬇↗↘]?|[-+]{1,3}|阴性|阳性|弱阳性|正常|异常|无|未见(?:异常)?|未查见|未检出|清亮|浑浊|[浅深棕褐黄红黑绿白灰淡]{1,3}色|稀便|糊状|软便|硬便|成形|不成形)$/;
+const numericResultText = /^[↑↓▲▼⬆⬇↗↘]?\s*(?:<=|>=|[<>≤≥])?\s*[-+]?\d+(?:\s*\.\s*\d+)?(?:[eE][-+]?\d+)?(?:\s*[-~～]\s*\d+(?:\.\d+)?)?\s*[%‰↑↓▲▼⬆⬇↗↘]?$/;
+const qualitativeResultText = /^(?:[-+±]{1,3}|[1-4]\+|(?:阴性|阳性|弱阳性)(?:\s*\(\s*[-+±−—]{1,3}\s*\))?|正常|异常|无|未见(?:异常)?|未查见|未检出|透明|清亮|浑浊|[浅深棕褐黄红黑绿白灰淡]{1,3}色|稀便|糊状|软便|硬便|成形|不成形)$/;
+
+/** Recognize only complete result cells; preserve the printed value separately. */
+export function isOcrTableQualitativeResult(value: string) {
+  return qualitativeResultText.test(value.normalize('NFKC').trim());
+}
+function isResultText(value: string) {
+  return numericResultText.test(value.normalize('NFKC').trim()) || isOcrTableQualitativeResult(value);
+}
 
 /** A single OCR box may contain the same code in both abbreviation/name columns. */
 export function duplicatedOcrCodeName(text: string): string | null {
@@ -175,7 +185,8 @@ export function recoverHeaderAlignedTable<T extends PositionedText>(
       const edges = [firstEdge, ...headers.slice(1).map((item, index) =>
         index + 1 === nameCol && prefixHeader.test(headers[index].text)
           ? headers[index].box.right + height / 2
-          : item.text === '单位' && /^(参考范围|参考值|参考区间)$/.test(headers[index].text)
+          : (item.text === '单位' && /^(参考范围|参考值|参考区间)$/.test(headers[index].text))
+            || (headers[index].text === '单位' && /^(参考范围|参考值|参考区间)$/.test(item.text))
             ? (headers[index].box.right + item.box.left) / 2
             : item.box.left - height), nextPanel && prefixHeader.test(nextPanel.text)
         ? nextPanel.box.left : last.box.right + height / 2];
@@ -185,7 +196,7 @@ export function recoverHeaderAlignedTable<T extends PositionedText>(
         const index = edges.findIndex((edge, i) => item.box.x >= edge && item.box.x < edges[i + 1]);
         return index === 0 && first.text === '序号' && !/^\d{1,3}$/.test(item.text) ? -1 : index;
       };
-      const nextHeader = anchors.filter(item => y(item) > y(anchor) + height
+      const nextHeader = [...anchors, ...items.filter(item => tableEndLabel.test(item.text))].filter(item => y(item) > y(anchor) + height
         && item.box.x >= edges[0] && item.box.x < edges[edges.length - 1])
         .reduce((bottom, item) => Math.min(bottom, y(item) - item.box.height / 2), Infinity);
       let body = items.filter(item => y(item) > y(anchor) + Math.min(item.box.height, anchor.box.height) / 2
@@ -207,7 +218,7 @@ export function recoverHeaderAlignedTable<T extends PositionedText>(
             && item.box.bottom > first.box.top - h * .25 && item.box.top < last.box.bottom + h * .25);
           if (band.some(item => column(item) === nameCol)) return false;
           const results = band.filter(item => column(item) === resultCols[0]);
-          return results.length === 1 && resultText.test(results[0].text)
+          return results.length === 1 && isResultText(results[0].text)
             && results[0].box.top >= first.box.top - h * .25
             && results[0].box.bottom <= last.box.bottom + h * .25;
         });
@@ -237,15 +248,30 @@ export function recoverHeaderAlignedTable<T extends PositionedText>(
       const rows = new Map<number, { row: number; column: number; unsafe: boolean }>();
       const conflicting = new Set<number>();
       rowNames.forEach((name, rowIndex) => {
-        const sameRow = body.filter(item => Math.abs(y(item) - y(name)) < Math.min(item.box.height, name.box.height) * .65);
+        let sameRow = body.filter(item => Math.abs(y(item) - y(name)) < Math.min(item.box.height, name.box.height) * .65);
         if (sameRow.some(trusted)) return;
         // A lone label may open a new clinical section. Padding it into an
         // empty table row would hide that boundary from downstream parsing.
-        if (sameRow.every(item => column(item) === nameCol)) return;
+        if (sameRow.every(item => column(item) === nameCol)
+          && !sameRow.some(item => /^\d{1,3}$/.test(item.text))
+          && !/^\d{1,3}\s*\p{L}/u.test(name.text)) return;
         const rowNumber = recoveredRow++;
-        const results = sameRow.filter(item => column(item) === resultCols[0] && !/^[↑↓↗↘*★☆]+$/.test(item.text));
+        let results = sameRow.filter(item => column(item) === resultCols[0] && !/^[↑↓↗↘*★☆]+$/.test(item.text));
         if (sameRow.filter(item => column(item) === nameCol && /\p{L}/u.test(item.text)).length !== 1) return;
-        const result = results[0];
+        let result = results[0];
+        // Perspective can flatten lower rows relative to the printed header.
+        // Calibrate auxiliary cells from a unique name/result pair rather than
+        // borrowing a unit/reference from the next row using the header slope.
+        const candidateSlope = results.length === 1 && result.box.x > name.box.x
+          ? (result.box.y - name.box.y) / (result.box.x - name.box.x) : slope;
+        const rowSlope = Math.abs(candidateSlope) <= .18 ? candidateSlope : slope;
+        const rowY = (item: typeof anchor) => item.box.y - rowSlope * (item.box.x - name.box.x);
+        if (results.length === 1 && Math.abs(candidateSlope) <= .18) {
+          sameRow = body.filter(item => Math.abs(rowY(item) - rowY(name)) < Math.min(item.box.height, name.box.height) * .65);
+          if (sameRow.some(trusted) || sameRow.filter(item => column(item) === nameCol && /\p{L}/u.test(item.text)).length !== 1) return;
+          results = sameRow.filter(item => column(item) === resultCols[0] && !/^[↑↓↗↘*★☆]+$/.test(item.text));
+          result = results[0];
+        }
         const gluedCodeResult = results.length === 0
           && /^.+\[[A-Za-z][A-Za-z0-9.\/%# -]*\]\s*[<>≤≥]?\s*\d+(?:\.\d+)?$/.test(name.text)
           && name.box.right > edges[resultCols[0]] + height
@@ -261,16 +287,17 @@ export function recoverHeaderAlignedTable<T extends PositionedText>(
           const col = column(item);
           return (Math.min(item.box.right, edges[col + 1]) - Math.max(item.box.left, edges[col])) / (item.box.right - item.box.left) < .8;
         });
-        const rowUnsafe = crossed || (!gluedCodeResult && (results.length !== 1 || !resultText.test(result?.text || '')))
+        const rowUnsafe = crossed || (!gluedCodeResult && (results.length !== 1 || !isResultText(result?.text || '')))
           || [name, ...results].some(item => item.line.confidence != null && Number(item.line.confidence) < .65);
         // Unit fragments are consumed and verified as one complete field by
         // the planner. Their ambiguity cannot invalidate a unique name/result.
         const nextName = rowNames[rowIndex + 1];
-        const bottom = Math.min(nextName ? y(nextName) - height / 2 : Infinity, y(name) + height * 3);
+        const bottom = Math.min(nextName ? rowY(nextName) - height / 2 : Infinity, rowY(name) + height * 3);
         for (const item of body) {
           const col = column(item);
           const auxiliary = ![nameCol, resultCols[0]].includes(col) && headers[col]?.text !== '单位';
-          if (sameRow.includes(item) || (auxiliary && y(item) >= y(name) && y(item) + item.box.height / 2 < bottom)) {
+          if (sameRow.includes(item) || (auxiliary && !administrativeLabel.test(item.text)
+            && rowY(item) >= rowY(name) && rowY(item) + item.box.height / 2 < bottom)) {
             for (const index of item.members) {
               if (rows.has(index) || conflicting.has(index)) { rows.delete(index); conflicting.add(index); continue; }
               if (!trusted(item)) rows.set(index, { row: rowNumber, column: col, unsafe: rowUnsafe });
@@ -315,7 +342,7 @@ export function uncoveredOcrResultIds(lines: PositionedText[], covered: Set<stri
     return box && typeof line.text === 'string' ? [{line,box,text:normalizeOcrTableHeader(line.text)}] : [];
   });
   const headers = items.filter(item => isCurrentResultColumn(item.text) && headerLabel.test(item.text));
-  return items.filter(item => typeof item.line.id === 'string' && !covered.has(item.line.id) && resultText.test(item.text)
+  return items.filter(item => typeof item.line.id === 'string' && !covered.has(item.line.id) && isResultText(item.text)
     && headers.some(header => {
       const dy = item.box.y - header.box.y;
       if (dy <= header.box.height || Math.abs(item.box.x-header.box.x) > Math.max(header.box.height*3,header.box.right-header.box.left)) return false;

@@ -6,6 +6,7 @@ import { request } from "../../utils/api";
 import { useConfirm } from "../../composables/useConfirm";
 import { useToast } from "../../composables/useToast";
 import { useAppContext } from "../../composables/useAppContext";
+import AiBatchMaintenance from '../../components/AiBatchMaintenance.vue';
 
 const app = useAppContext();
 const confirmDialog = useConfirm();
@@ -100,6 +101,8 @@ async function rebuildMorphologyTracking() {
     <nav class="settings-menu" aria-label="指标管理">
       <RouterLink to="/me/maintenance/indicators"><Database :size="20" /><div><strong>指标管理</strong><span>管理指标字典、历史匹配与未命中项目</span></div><ChevronRight :size="18" /></RouterLink>
     </nav>
+
+    <AiBatchMaintenance />
 
     <section class="maintenance-tool">
       <header>

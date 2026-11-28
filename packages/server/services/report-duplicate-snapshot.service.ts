@@ -279,7 +279,7 @@ export function buildDuplicateSnapshot(reportId: string): DuplicateEvidenceSnaps
         risks.push('narrative_uncovered');
     const hasStoredResults = !!db.prepare('SELECT 1 FROM observations WHERE report_id=? LIMIT 1').get(reportId) || !!db.prepare("SELECT 1 FROM report_structured_sections WHERE report_id=? AND is_deleted=0 LIMIT 1").get(reportId);
     const active = !!db.prepare("SELECT 1 FROM processing_jobs WHERE report_id=? AND status IN ('queued','processing') LIMIT 1").get(reportId) || !!db.prepare("SELECT 1 FROM report_page_appends WHERE report_id=? AND state NOT IN ('complete','noop','cancelled','ocr_only')").get(reportId);
-    const overrides = db.prepare('SELECT field_key,value_json FROM report_field_overrides WHERE report_id=? ORDER BY field_key').all(reportId);
+    const overrides = db.prepare("SELECT field_key,value_json FROM report_field_overrides WHERE report_id=? AND field_key<>'observation_display_order' ORDER BY field_key").all(reportId);
     const observationOverrides = db.prepare('SELECT source_key,fields_json FROM observation_field_overrides WHERE report_id=? ORDER BY source_key').all(reportId);
     const dictionaryVersion = db.prepare("SELECT layer,revision,content_sha256 FROM indicator_dictionary_state ORDER BY layer").all();
     const version = duplicateDigest([dictionaryVersion, sections, currentReportDuplicateRuleVersion, r.source_version, signature, pages.map(p => [p.ocrId, p.linesJson]), extraction, items, photoItems, photoUnknown, photoRows, photoRowUnknown, overrides, observationOverrides, r.identifiers_json, r.sampled_at, r.examined_at, r.report_issued_at, r.findings, r.impression, r.title, r.hospital_name_raw]);

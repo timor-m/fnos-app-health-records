@@ -10,7 +10,7 @@ vi.mock("../src/composables/useAppContext", () => ({ useAppContext }));
 vi.mock("../src/composables/useTheme", () => ({ useTheme: () => ({ setting: ref("system") }) }));
 
 function render(isAdmin: boolean) {
-  useAppContext.mockReturnValue({ session: ref({ isAdmin }) });
+  useAppContext.mockReturnValue({ session: ref({ isAdmin }),selectedMemberId:ref('member'),selectedMember:ref({displayName:'合成成员',permission:'manager'}) });
   return mount(MaintenanceSettingsPage, {
     global: { stubs: { RouterLink: RouterLinkStub, SubPageHeader: true } }
   });
@@ -31,7 +31,7 @@ describe("maintenance navigation permissions", () => {
     expect(wrapper.findAllComponents(RouterLinkStub).map(link => link.props("to")))
       .toEqual(["/me/data", "/me/maintenance/member-merges", "/me/duplicates", "/me/maintenance/indicators", "/me/system-logs", "/me/audit", "/me/ai-audit"]);
     expect(wrapper.text()).toContain("检查与修复");
-    expect(wrapper.findAll("button").map(button => button.text())).toEqual(["重新关联", "重新生成"]);
+    expect(wrapper.findAll("button").map(button => button.text())).toEqual(["预览整理范围", "重新关联", "重新生成"]);
   });
 });
 

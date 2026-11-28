@@ -456,7 +456,7 @@ function failUnit(row: UnitRow, error: unknown) {
 }
 
 function parseStoredResult(row: UnitRow) {
-  if (row.status !== "completed" || !row.resultJson) return null;
+  if (!['completed', 'warning'].includes(row.status) || !row.resultJson) return null;
   try {
     return JSON.parse(row.resultJson) as AiExtractionResult;
   } catch {
@@ -4130,31 +4130,29 @@ export async function executeAiExtractionPlan(
     visionRequested: Boolean(visionCandidates.length || pageReviews.length),
     unresolvedCandidates: unmatchedCandidates,
     measurementCandidates: plan.pages.reduce((count,page)=>count+page.lines.filter(line=>line.candidateKind==='scalar'||localObservationsForLine(line).length>0).length,0) };
-  let warningUnits = results.filter((result) =>
-    Boolean(
-      (result.evidenceValidation?.rejectedObservations || 0) +
-      (result.evidenceValidation?.rejectedMorphologyFindings || 0) +
-      (result.evidenceValidation?.rejectedClinicalFacts || 0) +
-      (result.evidenceValidation?.rejectedStructuredSections || 0),
-    ),
-  ).length;
-  for (const unit of supplements) {
+  // Overview also audits completeness; unresolved source rows must remain
+  // visible even when the configured mode does not request a supplement.
+  for (const unit of effectivePlan.units) {
     const unresolved = unitCandidateLines(plan, unit).filter(
       (item) => !resultMatchesCandidateLine(merged, item.line, item.page.pageNumber),
     ).length;
-    if (!unresolved) continue;
-    warningUnits += 1;
+    const validation = results[plan.units.findIndex(main => main.unitKey === unit.unitKey)]?.evidenceValidation;
+    const rejected = (validation?.rejectedObservations || 0) + (validation?.rejectedMorphologyFindings || 0)
+      + (validation?.rejectedClinicalFacts || 0) + (validation?.rejectedStructuredSections || 0);
+    if (!unresolved && !rejected) continue;
     getDatabase()
       .prepare(
         `
       UPDATE ai_extraction_units SET status = 'warning',
-        error_code = COALESCE(error_code, 'AI_UNMATCHED_CANDIDATES'),
+        error_code = COALESCE(error_code, ?),
         error_message = COALESCE(error_message, ?), updated_at = CURRENT_TIMESTAMP
-      WHERE job_id = ? AND unit_key = ?
+      WHERE job_id = ? AND unit_key = ? AND status IN ('completed', 'warning')
     `,
       )
-      .run(`复核后仍有 ${unresolved} 个测量候选待核对`, jobId, unit.unitKey);
+      .run(unresolved ? 'AI_UNMATCHED_CANDIDATES' : 'AI_PARTIAL_RESULT',
+        unresolved ? `整理后仍有 ${unresolved} 个原文项目待核对` : `有 ${rejected} 项返回内容未通过原文核对`, jobId, unit.unitKey);
   }
+  const warningUnits = Number(getDatabase().prepare("SELECT COUNT(*) AS count FROM ai_extraction_units WHERE job_id=? AND status='warning'").get(jobId)?.count || 0);
   return {
     plan: effectivePlan,
     result: merged,

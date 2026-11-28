@@ -35,7 +35,7 @@ function readingOrder(items: Positioned[]): Positioned[] {
   return rows.flatMap(row => row.sort((a,b) => a.box[0]-b.box[0]));
 }
 
-export function observationSourceSections(observations: Observation[], pages: ReportPage[], ocrPages: Record<string,OcrPageDetail>) {
+export function observationSourceSections(observations: Observation[], pages: ReportPage[], ocrPages: Record<string,OcrPageDetail>, manual:Record<string,string[]>={}) {
   const sections = pages.map(page => {
     const items = observations.filter(item => item.evidence?.pageId === page.id);
     const ocr = ocrPages[page.id];
@@ -63,5 +63,10 @@ export function observationSourceSections(observations: Observation[], pages: Re
   });
   const unpaged = observations.filter(item => !pages.some(page => page.id===item.evidence?.pageId));
   if (unpaged.length) sections.push({key:'unpaged',title:'来源页待确认',description:`${unpaged.length} 项`,items:unpaged,unpositionedIds:new Set(unpaged.map(item=>item.id))});
-  return sections;
+  return sections.map(section=>{
+    const ids=manual[section.key]||[];
+    const items=ids.flatMap(id=>section.items.filter(item=>item.id===id));
+    const unique=[...new Map(items.map(item=>[item.id,item])).values()];
+    return {...section,manualOrder:unique.length>0,items:unique.concat(section.items.filter(item=>!ids.includes(item.id)))};
+  });
 }

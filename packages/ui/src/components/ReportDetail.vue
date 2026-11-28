@@ -7,6 +7,7 @@ import MedicationFormulaPanel from './MedicationFormulaPanel.vue';
 import SourceRegionPicker from "./SourceRegionPicker.vue";
 import type {SourceRegion} from "../../../shared/source-region";
 import { observationSourceSections } from "../utils/observation-source-order";
+import {parseReferenceBounds,type ReferenceBounds} from '../../../shared/reference-bounds';
 import HealthProcessEditorDialog from './HealthProcessEditorDialog.vue';
 import { formatMedicationFrequency } from '../../../shared/medication-frequency';
 import type {HealthRecordRef} from '../../../shared/health-record-associations';
@@ -195,6 +196,13 @@ const observationAddTrigger = ref<HTMLButtonElement | null>(null);
 const selectedObservationId = ref<string | null>(null);
 const observationSourcePageIndex = ref(0);
 const observationViewMode = ref('category');
+const reviewSelectionMode=ref(false),reviewBusy=ref(false),reviewError=ref('');
+const reviewedSelection=ref<string[]>([]);
+let reviewSelectionVersion=0;
+const orderEditing=ref(false),orderSaving=ref(false),orderError=ref('');
+const orderDraft=ref<Record<string,string[]>>({});
+let orderSourceVersion=0,orderRevision:string|null=null;
+const orderLeave=useUnsavedRecord(()=>orderEditing.value?JSON.stringify(orderDraft.value):'',orderSaving);
 const sourceOrderOcrPages = ref<Record<string, OcrPageDetail>>({});
 const sourceOrderLoading = ref(false);
 const sourceOrderError = ref('');
@@ -220,6 +228,10 @@ const loadedObservationOriginalPageId = ref("");
 const savingObservation = ref(false);
 const observationEditorError = ref("");
 const boneDensityOpen = ref(false);
+function closeBoneDensityEditor() {
+  boneDensityOpen.value = false;
+  void nextTick(() => observationAddTrigger.value?.focus());
+}
 async function boneDensitySaved(){boneDensityOpen.value=false;await loadDetail(props.reportId,true);emit("updated");}
 const observationCatalogQuery = ref("");
 const observationCatalogOptions = ref<IndicatorCatalogOption[]>([]);
@@ -231,6 +243,21 @@ const observationForm = ref({
   examinationModality:"",method:"", measurementSite:"", measurementLaterality:"unspecified",
   canonicalKey: "", sourcePageId: "", sourceRegion: null as SourceRegion | null
 });
+const referenceBoundsEdited=ref({low:false,high:false});
+const autoReferenceBounds=ref<ReferenceBounds>({low:null,high:null});
+function applyReferenceSuggestion(bounds:ReferenceBounds|null) {
+  for(const key of ['low','high'] as const){
+    const field=key==='low'?'referenceLow':'referenceHigh';
+    const value=observationForm.value[field];
+    if(!referenceBoundsEdited.value[key]&&(value==null||String(value)===''||autoReferenceBounds.value[key]!==null&&value===autoReferenceBounds.value[key])){
+      observationForm.value[field]=bounds?.[key]??null;
+      autoReferenceBounds.value[key]=bounds?.[key]??null;
+    }
+  }
+}
+function referenceTextChanged(event:Event) {
+  applyReferenceSuggestion(parseReferenceBounds((event.target as HTMLInputElement).value));
+}
 const showCardiacFields=computed(()=>isCardiacMeasurement(observationForm.value.canonicalKey) || cardiacModalities.includes(observationForm.value.examinationModality as typeof cardiacModalities[number]) || cardiacSites.some(site=>site[0]===observationForm.value.measurementSite));
 const showBoneSiteFields=computed(()=>!['hip_axis_length_left','hip_axis_length_right'].includes(observationForm.value.canonicalKey) && (observationForm.value.method==='DXA' || observationForm.value.canonicalKey.startsWith('dxa_')));
 const observationSourceTouched = ref(false);
@@ -433,11 +460,11 @@ const nonTrendSections = computed(() => [
   { key: 'review', title: '待核对指标', description: '存在识别、标准化或参考信息待核对事项，请查看具体提示' },
 ].map(section => ({ ...section, items: nonTrendObservations.value.filter(item => observationDetailGroup(item) === section.key) })).filter(section => section.items.length));
 const displayObservationSections = computed(() => observationViewMode.value === 'source' && detail.value
-  ? observationSourceSections(detail.value.observations, detail.value.pages, sourceOrderOcrPages.value)
+  ? observationSourceSections(detail.value.observations, detail.value.pages, sourceOrderOcrPages.value,orderEditing.value?orderDraft.value:detail.value.observationDisplayOrder?.pages)
   : [
     {key:'primary',title:'可用于趋势的指标',description:`${primaryObservations.value.length} 项，包含标准指标与可靠的机构内指标`,items:primaryObservations.value},
     ...nonTrendSections.value.map(section => ({...section,description:`${section.items.length} 项，${section.description}`}))
-  ].filter(section => section.items.length).map(section => ({...section,unpositionedIds:new Set<string>()})));
+  ].filter(section => section.items.length).map(section => ({...section,manualOrder:false,unpositionedIds:new Set<string>()})));
 const selectedObservation = computed(() => detail.value?.observations.find((item) => item.id === selectedObservationId.value) || null);
 const observationSourcePage = computed(() => detail.value?.pages[observationSourcePageIndex.value] || null);
 const observationEvidenceLineIds = computed(() => {
@@ -484,6 +511,8 @@ async function continueDuplicate(distinctTarget?: string) {
   finally { triggeringAi.value = false; }
 }
 const aiJobs = computed(() => currentJobs.value.filter((job) => job.jobType === "ai_extract"));
+const incompleteAiJob = computed(() => !hasRunningJobs.value
+  ? aiJobs.value.find(job => job.status === 'completed' && Number(job.unmatchedCandidates) > 0) || null : null);
 const runningAiJobs = computed(() => aiJobs.value.filter((job) => ["queued", "processing"].includes(job.status)));
 const failedAiJobs = computed(() => aiJobs.value.filter((job) => job.status === "failed"));
 const completedAiJobs = computed(() => aiJobs.value.filter((job) => job.status === "completed"));
@@ -918,6 +947,9 @@ async function openObservationEditor(item?: ReportDetail["observations"][number]
     sourceRegion: item?.evidence?.region ? {box:item.evidence.region,rotation:observationSourcePage.value?.mimeType==='application/pdf' ? observationSourcePage.value.rotation : 0} : null
   };
   observationSourceTouched.value = false;
+  referenceBoundsEdited.value={low:false,high:false};
+  autoReferenceBounds.value={low:null,high:null};
+  if(item?.referenceSuggestion)applyReferenceSuggestion(item.referenceSuggestion);
   observationEditorOpen.value = true;
   observationLeave.reset();
   if (item?.itemName) void searchObservationCatalog();
@@ -935,10 +967,81 @@ async function closeObservationEditor() {
   return true;
 }
 
+async function chooseObservationAddType(value: string) {
+  if (value !== 'bone_density' || !canManageReport.value || hasRunningJobs.value || savingObservation.value) return;
+  if (!await closeObservationEditor()) return;
+  await nextTick();
+  boneDensityOpen.value = true;
+}
+
 async function closeAllObservations() {
+  if(reviewBusy.value||orderSaving.value)return;
+  if(orderEditing.value&&!await orderLeave.confirmLeave())return;
   if(!await closeObservationEditor())return;
+  orderEditing.value=false;orderLeave.reset();reviewSelectionMode.value=false;reviewedSelection.value=[];
   allObservationsOpen.value = false;
   selectedObservationId.value = null;
+}
+
+function setReviewSelected(id:string,selected:boolean) {
+  if(reviewBusy.value)return;
+  const ids=new Set(reviewedSelection.value);
+  if(selected)ids.add(id);else ids.delete(id);
+  if(ids.size>500){reviewError.value='每次最多核对 500 项，请分批选择';return;}
+  reviewedSelection.value=[...ids];reviewError.value='';
+}
+function selectUnreviewed(items=detail.value?.observations||[]) {
+  const ids=[...new Set([...reviewedSelection.value,...items.filter(item=>!item.manualReviewed&&!item.manualExcluded).map(item=>item.id)])];
+  if(ids.length>500){reviewError.value='每次最多核对 500 项，请按页或分组选择';return;}
+  reviewedSelection.value=ids;reviewError.value='';
+}
+async function startReviewSelection() {
+  if(!canManageReport.value||hasRunningJobs.value||orderEditing.value||!await closeObservationEditor())return;
+  reviewSelectionVersion=detail.value!.sourceVersion;
+  reviewedSelection.value=[];reviewError.value='';reviewSelectionMode.value=true;
+}
+function confirmSelectedObservations() {
+  if(!detail.value||!reviewedSelection.value.length||reviewBusy.value||hasRunningJobs.value)return;
+  const ids=[...reviewedSelection.value],id=props.reportId,context=reportContextSeq,version=reviewSelectionVersion;
+  confirmDialog.ask({title:`确认已核对 ${ids.length} 项指标？`,
+    message:'· 请先逐项对照报告原件，核对所选指标的名称、结果、单位和参考范围。\n· 仅保存所选项目的当前内容，明确且可信的参考范围会补齐空缺上下限。\n· 不补造结果、单位或检查时间；保存后仍有缺失或冲突的项目会继续提示核对。',
+    confirmText:'确认所选',run:async()=>{
+      if(context!==reportContextSeq||id!==props.reportId||!canManageReport.value)return;
+      reviewBusy.value=true;reviewError.value='';
+      try{
+        if(!await updateDetail(`reports/${encodeURIComponent(id)}/observations/review`,{method:'POST',body:JSON.stringify({observationIds:ids,expectedSourceVersion:version})}))return;
+        const remaining=detail.value?.observations.filter(item=>ids.includes(item.id)&&observationDetailGroup(item)==='review').length||0;
+        reviewedSelection.value=[];reviewSelectionMode.value=false;emit('updated');
+        toast.show(`已核对 ${ids.length} 项${remaining?`，其中 ${remaining} 项仍需补充信息`:''}`);
+      }catch(cause){if(context===reportContextSeq)reviewError.value=cause instanceof Error?cause.message:'核对保存失败';}
+      finally{if(context===reportContextSeq)reviewBusy.value=false;}
+    }});
+}
+async function startObservationOrder() {
+  if(!detail.value||!canManageReport.value||hasRunningJobs.value||reviewSelectionMode.value||!await closeObservationEditor())return;
+  orderSourceVersion=detail.value.sourceVersion;orderRevision=detail.value.observationDisplayOrder?.revision||null;
+  orderDraft.value=Object.fromEntries(displayObservationSections.value.filter(section=>detail.value?.observationDisplayOrder?.pages[section.key]?.length)
+    .map(section=>[section.key,section.items.map(item=>item.id)]));
+  orderEditing.value=true;orderError.value='';orderLeave.reset();
+}
+function moveObservation(section:typeof displayObservationSections.value[number],id:string,delta:number) {
+  const ids=section.items.map(item=>item.id),index=ids.indexOf(id),target=index+delta;
+  if(index<0||target<0||target>=ids.length||orderSaving.value)return;
+  [ids[index],ids[target]]=[ids[target],ids[index]];orderDraft.value={...orderDraft.value,[section.key]:ids};
+}
+async function cancelObservationOrder() {
+  if(!await orderLeave.confirmLeave())return;
+  orderEditing.value=false;orderLeave.reset();orderError.value='';
+}
+async function saveObservationOrder() {
+  if(orderSaving.value||hasRunningJobs.value)return;
+  const id=props.reportId,context=reportContextSeq;
+  orderSaving.value=true;orderError.value='';
+  try{
+    if(!await updateDetail(`reports/${encodeURIComponent(id)}/observations/order`,{method:'PUT',body:JSON.stringify({pages:orderDraft.value,expectedSourceVersion:orderSourceVersion,expectedOrderRevision:orderRevision})}))return;
+    orderEditing.value=false;orderLeave.reset();emit('updated');toast.show('已保存页内显示顺序');
+  }catch(cause){if(context===reportContextSeq)orderError.value=cause instanceof Error?cause.message:'保存顺序失败';}
+  finally{if(context===reportContextSeq)orderSaving.value=false;}
 }
 
 async function saveObservation() {
@@ -2079,6 +2182,8 @@ function clearReportViews() {
   typeCorrectionOpen.value=false;typeCorrectionBusy.value=false;typeLeave.reset();
   allObservationsOpen.value = false;
   observationEditorOpen.value = false;
+  orderEditing.value=false;orderSaving.value=false;orderDraft.value={};orderLeave.reset();orderError.value='';
+  reviewSelectionMode.value=false;reviewedSelection.value=[];reviewBusy.value=false;reviewError.value='';
   morphologyEditItem.value = null;
   clinicalFactEditor.value = null;
   memberPickerOpen.value = false;
@@ -2314,7 +2419,7 @@ onActivated(() => {
 </script>
 
 <template>
-  <BoneDensityEditor v-if="boneDensityOpen && detail" :report-id="reportId" :source-version="detail.sourceVersion" :pages="detail.pages" @close="boneDensityOpen=false" @saved="boneDensitySaved"/>
+  <BoneDensityEditor v-if="boneDensityOpen && detail" :report-id="reportId" :source-version="detail.sourceVersion" :pages="detail.pages" @close="closeBoneDensityEditor" @saved="boneDensitySaved"/>
   <ReportCombineDialog v-if="combineOpen && detail" :report="detail" @close="combineOpen=false" @combined="onReportsCombined" />
   <template v-if="!reviewObservationId">
   <header v-if="variant === 'floating'" class="sheet-header report-detail-floating-header">
@@ -2819,6 +2924,11 @@ onActivated(() => {
         </div>
         <strong>{{ progressPercent }}%</strong>
       </div>
+      <div v-if="incompleteAiJob" class="runtime-warning compact" role="status">
+        <CircleAlert :size="18" />
+        <div><strong>上次整理有 {{ incompleteAiJob.unmatchedCandidates }} 项原文未完成匹配</strong><span>已保存的结果可继续查看；请对照原件核对该次整理记录。</span></div>
+        <button type="button" @click="openJobEvents(incompleteAiJob)">查看待核对原文</button>
+      </div>
       <div v-if="processingExpanded" class="processing-details">
         <div v-if="needsOcrRuntime" class="runtime-warning compact">
           <CircleAlert :size="18" />
@@ -2982,8 +3092,8 @@ onActivated(() => {
             </div>
           </div>
           <div class="observation-all-actions">
-            <button v-if="canManageReport" class="soft-action-button bone-density-add-button" type="button" :disabled="hasRunningJobs" @click="boneDensityOpen=true"><Plus :size="15" />骨密度</button>
-            <button v-if="canManageReport" ref="observationAddTrigger" class="soft-action-button observation-add-button" type="button" @click="openObservationEditor()"><Plus :size="15" />补充指标</button>
+            <button v-if="canManageReport && !reviewSelectionMode && !orderEditing" class="soft-action-button" type="button" :disabled="hasRunningJobs || jobsLoading" @click="startReviewSelection">多选核对</button>
+            <button v-if="canManageReport" ref="observationAddTrigger" class="soft-action-button observation-add-button" type="button" :disabled="reviewSelectionMode || orderEditing || reviewBusy" @click="openObservationEditor()"><Plus :size="15" />补充指标</button>
             <button class="plain-icon-button" type="button" title="关闭" @click="closeAllObservations"><X :size="18" /></button>
           </div>
         </header>
@@ -2991,17 +3101,38 @@ onActivated(() => {
           <div class="observation-all-layout">
             <aside class="observation-all-list">
           <div class="observation-order-control" role="group" aria-label="指标查看方式">
-            <button type="button" :aria-pressed="observationViewMode === 'category'" @click="observationViewMode = 'category'">分类查看</button>
-            <button type="button" :aria-pressed="observationViewMode === 'source'" @click="observationViewMode = 'source'">原文顺序</button>
+            <button type="button" :disabled="orderEditing || reviewBusy" :aria-pressed="observationViewMode === 'category'" @click="observationViewMode = 'category'">分类查看</button>
+            <button type="button" :disabled="orderEditing || reviewBusy" :aria-pressed="observationViewMode === 'source'" @click="observationViewMode = 'source'">原文顺序</button>
           </div>
+          <div v-if="reviewSelectionMode" class="observation-review-toolbar" role="group" aria-label="多选核对">
+            <span>已选 {{ reviewedSelection.length }} 项</span>
+            <button type="button" :disabled="reviewBusy" @click="selectUnreviewed()">选择未核对</button>
+            <button type="button" :disabled="reviewBusy" @click="reviewedSelection=[]">清空</button>
+            <button type="button" :disabled="!reviewedSelection.length || reviewBusy || hasRunningJobs" @click="confirmSelectedObservations">{{ reviewBusy?'正在保存…':'确认所选' }}</button>
+            <button type="button" :disabled="reviewBusy" @click="reviewSelectionMode=false;reviewedSelection=[];reviewError=''">退出多选</button>
+          </div>
+          <p v-if="reviewError" role="alert" class="inline-panel-error">{{ reviewError }}</p>
+          <div v-if="observationViewMode==='source' && canManageReport && !reviewSelectionMode" class="observation-order-toolbar">
+            <template v-if="orderEditing"><button type="button" :disabled="orderSaving || hasRunningJobs" @click="saveObservationOrder">{{ orderSaving?'正在保存…':'保存顺序' }}</button><button type="button" :disabled="orderSaving" @click="cancelObservationOrder">取消调序</button></template>
+            <button v-else type="button" :disabled="hasRunningJobs || sourceOrderLoading" @click="startObservationOrder">调整页内顺序</button>
+          </div>
+          <p v-if="orderError" role="alert" class="inline-panel-error">{{ orderError }}</p>
           <p v-if="observationViewMode === 'source'" class="preview-hint">按页及可定位的阅读顺序排列，便于对照原件检查遗漏；缺少位置的指标列在该页末尾。位置不明确时请以原件为准。</p>
           <p v-if="sourceOrderLoading" role="status">正在读取原文位置…</p>
           <p v-if="sourceOrderError" role="alert" class="inline-panel-error">{{ sourceOrderError }}</p>
           <section v-for="section in displayObservationSections" :key="section.key" class="observation-tier-section">
-            <header><strong>{{ section.title }}</strong><span>{{ section.description }}</span></header>
+            <header :class="{ 'observation-source-section-header': observationViewMode === 'source' }">
+              <div v-if="observationViewMode === 'source'" class="observation-source-heading">
+                <strong>{{ section.title }}</strong><span>{{ section.description }}</span>
+                <small v-if="section.manualOrder" class="observation-order-label">手动顺序</small>
+              </div>
+              <template v-else><strong>{{ section.title }}</strong><span>{{ section.description }}</span></template>
+              <button v-if="orderEditing" type="button" :disabled="orderSaving" @click="orderDraft={...orderDraft,[section.key]:[]}">恢复自动顺序</button>
+              <button v-if="reviewSelectionMode" type="button" :disabled="reviewBusy" @click="selectUnreviewed(section.items)">{{ observationViewMode==='source'?'选择本页未核对':'选择本组未核对' }}</button>
+            </header>
             <div class="observation-list">
               <article
-                v-for="item in section.items"
+                v-for="(item,itemIndex) in section.items"
                 :key="item.id"
                 :class="{ 'is-selected': selectedObservationId === item.id }"
                 tabindex="0"
@@ -3009,10 +3140,12 @@ onActivated(() => {
                 @keydown.enter.prevent="selectObservation(item)"
                 @keydown.space.prevent="selectObservation(item)"
               >
+              <label v-if="reviewSelectionMode" class="observation-review-select" @click.stop @keydown.stop><input type="checkbox" :checked="reviewedSelection.includes(item.id)" :disabled="reviewBusy || item.manualExcluded" :aria-label="`核对${item.itemName}`" @change="setReviewSelected(item.id,($event.target as HTMLInputElement).checked)" />选择核对</label>
+              <div v-if="orderEditing" class="observation-move-controls" @click.stop @keydown.stop><button type="button" :disabled="orderSaving || itemIndex===0" :aria-label="`上移${item.itemName}`" @click="moveObservation(section,item.id,-1)"><ArrowUp :size="15" /></button><button type="button" :disabled="orderSaving || itemIndex===section.items.length-1" :aria-label="`下移${item.itemName}`" @click="moveObservation(section,item.id,1)"><ArrowDown :size="15" /></button></div>
               <div class="observation-title"><strong>{{ item.itemName }}</strong><IndicatorHint v-if="observationAttentionHint(item)" :text="observationAttentionHint(item)" label="查看指标待核对提示" /><span class="observation-source-label">{{ observationSourceLabel(item) }}</span></div>
                 <p>{{ observationValueLine(item) }}<IndicatorHint v-if="observationComputedFlagHint(item)" :text="observationComputedFlagHint(item)" :label="`${item.itemName}的异常标记说明`"><template #trigger="{ toggle, open, panelId }"><button type="button" class="observation-flag" :class="observationFlagClass(item)" :title="item.abnormalReason || undefined" :aria-expanded="open" :aria-controls="open ? panelId : undefined" @click="toggle">{{ observationFlagLabel(item) }}</button></template></IndicatorHint><em v-else-if="observationFlagVisible(item)" :class="observationFlagClass(item)" :title="item.abnormalReason || undefined">{{ observationFlagLabel(item) }}</em></p>
-                <button v-if="canManageReport" class="observation-edit-button" type="button" title="编辑指标" @click.stop="openObservationEditor(item)"><Pencil :size="15" /></button>
-                <button v-if="canManageReport" class="observation-edit-button observation-delete-button" type="button" title="删除指标" aria-label="删除指标" @click.stop="removeObservation(item)"><Trash2 :size="15" /></button>
+                <button v-if="canManageReport" class="observation-edit-button" type="button" title="编辑指标" :disabled="orderEditing || reviewSelectionMode" @click.stop="openObservationEditor(item)"><Pencil :size="15" /></button>
+                <button v-if="canManageReport" class="observation-edit-button observation-delete-button" type="button" title="删除指标" aria-label="删除指标" :disabled="orderEditing || reviewSelectionMode" @click.stop="removeObservation(item)"><Trash2 :size="15" /></button>
                 <div v-if="observationViewMode === 'source'" class="observation-source-order-status"><span>{{ item.displayTier === 'primary' ? '可用于趋势' : observationDetailGroup(item) === 'review' ? '待核对' : observationDetailGroup(item) === 'qualitative' ? '定性结果' : '其他检查记录' }}</span><span v-if="section.unpositionedIds.has(item.id)"> · 位置待确认</span></div>
                 <div v-if="observationSectionLabel(item) || item.manualReviewed || observationReferenceLine(item)" class="observation-meta"><span v-if="observationSectionLabel(item) || item.manualReviewed"><template v-if="observationSectionLabel(item)">{{ observationSectionLabel(item) }}</template><em v-if="item.manualReviewed" class="observation-manual-chip">人工校对</em></span><span v-if="observationReferenceLine(item)">{{ observationReferenceLine(item) }}</span></div>
               </article>
@@ -3071,6 +3204,7 @@ onActivated(() => {
               <span class="sheet-grabber observation-edit-grabber" aria-hidden="true"></span>
               <header>
                 <div><h4>{{ editingObservationId ? "编辑指标" : "补充指标" }}</h4><p v-if="!isAddingObservation">{{ editingObservationId ? "已提取内容已自动带入" : "填写后加入当前报告" }}</p></div>
+                <label v-if="isAddingObservation" class="observation-add-type"><span>补充类型</span><FormSelect model-value="ordinary" :options="[{value:'ordinary',label:'普通指标'},{value:'bone_density',label:'骨密度（按部位）',disabled:hasRunningJobs}]" :disabled="savingObservation" aria-label="补充指标类型" @change="chooseObservationAddType" /></label>
                 <button v-if="observationEditorOpen" class="plain-icon-button" type="button" title="取消编辑" @click="closeObservationEditor"><X :size="16" /></button>
               </header>
               <div v-if="!observationEditorOpen" class="observation-edit-empty">
@@ -3128,11 +3262,12 @@ onActivated(() => {
                   <div class="form-grid observation-extra-fields">
                   <label><span>指标代码</span><input v-model="observationForm.itemCode" /></label>
                   <label><span>分组/章节</span><input v-model="observationForm.sectionName" /></label>
-                  <label><span>参考下限</span><input v-model.number="observationForm.referenceLow" type="number" step="any" /></label>
-                  <label><span>参考上限</span><input v-model.number="observationForm.referenceHigh" type="number" step="any" /></label>
+                  <label><span>参考下限</span><input v-model.number="observationForm.referenceLow" type="number" step="any" @input="referenceBoundsEdited.low=true" /></label>
+                  <label><span>参考上限</span><input v-model.number="observationForm.referenceHigh" type="number" step="any" @input="referenceBoundsEdited.high=true" /></label>
                   <label><span>异常标记</span><FormSelect v-model="observationForm.abnormalFlag" :options="observationFlagOptions" aria-label="异常标记" /></label>
-                  <label><span>参考范围原文</span><input v-model="observationForm.referenceText" /></label>
+                  <label><span>参考范围原文</span><input v-model="observationForm.referenceText" @input="referenceTextChanged" /></label>
                   </div>
+                  <p v-if="autoReferenceBounds.low!==null && !referenceBoundsEdited.low || autoReferenceBounds.high!==null && !referenceBoundsEdited.high" class="preview-hint">已按参考原文补填，请核对后保存。此处预览尚未写入报告。</p>
                 </details>
                 <p v-if="observationEditorError" class="inline-panel-error">{{ observationEditorError }}</p>
                 </div>
@@ -3605,19 +3740,36 @@ onActivated(() => {
 
 <style scoped>
 .observation-manual-region { position:absolute; border:2px solid #d68a24; background:#e9a43a25; box-sizing:border-box; pointer-events:none; }
-.observation-order-control { display: flex; gap: 4px; padding: 4px; margin-bottom: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.observation-order-control { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .observation-order-control button { flex: 1; min-height: 36px; padding: 6px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }
 .observation-order-control button[aria-pressed="true"] { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
 .observation-source-order-status { font-size: 12px; color: var(--muted); }
 </style>
 
 <style scoped>
+.observation-review-toolbar,.observation-order-toolbar { display:flex;align-items:center;gap:8px;flex-wrap:wrap; }
+.observation-review-toolbar { position:sticky;top:0;z-index:2;padding:8px;background:var(--surface);border:1px solid var(--line);border-radius:10px; }
+.observation-review-toolbar button,.observation-order-toolbar button,.observation-tier-section > header button { padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);font-size:12px;cursor:pointer; }
+.observation-review-select { display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin-bottom:8px; }
+.observation-review-select input { width:16px;height:16px;accent-color:var(--brand); }
+.observation-move-controls { display:flex;gap:8px;margin-bottom:8px; }
+.observation-move-controls button { display:grid;place-items:center;min-width:32px;min-height:32px;border:1px solid var(--line);border-radius:8px;background:var(--surface);cursor:pointer; }
+.observation-order-label { margin-left:6px;font-size:12px;font-weight:400;color:var(--muted); }
+.observation-tier-section > header { flex-wrap:wrap;gap:6px; }
+.observation-tier-section > .observation-source-section-header { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px; }
+.observation-source-heading { min-width:0;display:flex;align-items:baseline;gap:6px;white-space:nowrap; }
+.observation-source-heading > strong,.observation-source-heading > span { flex-shrink:0; }
+.observation-source-heading > .observation-order-label { min-width:0;margin-left:0;overflow:hidden;text-overflow:ellipsis; }
+.observation-source-section-header > button { white-space:nowrap; }
 .observation-editor-host { display: contents; }
 .observation-editor-host.observation-add-backdrop { position: fixed; inset: 0; z-index: 131; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--overlay); }
 .observation-edit-panel.observation-add-modal { grid-area: auto; position: relative; inset: auto; z-index: auto; width: min(1600px, 100%); height: calc(100vh - 32px); height: calc(100dvh - 32px); max-height: none; display: flex; padding: 16px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); box-shadow: var(--shadow-l); animation: none; }
 .observation-add-modal > .observation-edit-grabber { display: none; }
 .observation-add-modal > header { flex-shrink: 0; min-height: 32px; align-items: center; margin-bottom: 8px; }
 .observation-add-modal > header h4 { margin: 0; }
+.observation-add-type { display: flex; align-items: center; gap: 8px; margin-left: auto; min-width: 0; font-size: 14px; }
+.observation-add-type > span { color: var(--muted); white-space: nowrap; }
+.observation-add-type :deep(.form-select) { min-width: 140px; }
 .observation-add-modal .observation-editor-form { flex: 1; min-height: 0; max-height: none; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr) 320px; grid-template-rows: minmax(0, 1fr) auto; gap: 14px 24px; overflow: hidden; }
 .observation-add-modal .observation-editor-fields { grid-column: 2; grid-row: 1; display: grid; padding-right: 12px; padding-bottom: 0; scrollbar-gutter: stable; }
 .observation-add-modal .observation-editor-form > .form-actions { grid-column: 2; grid-row: 2; margin: 0; }
@@ -3630,6 +3782,7 @@ onActivated(() => {
 .observation-add-modal :deep(.source-region-scroll) { height: calc(100vh - 148px); height: calc(100dvh - 148px); max-height: calc(100vh - 148px); max-height: calc(100dvh - 148px); }
 .observation-source-placeholder { display: grid; place-items: center; min-height: 300px; padding: 24px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); text-align: center; }
 @media (max-width: 760px) {
+  .observation-add-type > span { display: none; }
   .observation-editor-host.observation-add-backdrop { padding: 8px; }
   .observation-edit-panel.observation-add-modal { width: 100%; height: calc(100vh - 16px); height: calc(100dvh - 16px); padding: 16px; border-radius: 14px; }
   .observation-add-modal .observation-editor-form { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(160px, 1fr) minmax(120px, 1fr) auto; }

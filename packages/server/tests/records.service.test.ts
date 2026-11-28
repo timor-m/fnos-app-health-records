@@ -2714,9 +2714,10 @@ test('verified qualitative table results stay in report detail without suppressi
       headerText:'项目 | 结果 | 提示 | 单位 | 参考范围',headerSourceLineIds:['header'],rowSourceLineIds:['row'],
     }}],
   });
-  for(const [value,unit] of [['深褐色',null],['不成形',null],['未查见',null],['无','个/HP'],['+++','/HP'],['4-8','个/HP']] as const){
+  for(const [value,unit] of [['透明',null],['阴性(-)',null],['弱阳性（±）',null],['1+',null],['2+','个/HPF'],['阴性(-)','个/LPF'],['深褐色',null],['不成形',null],['未查见',null],['无','个/HP'],['+++','/HP'],['4-8','个/HP']] as const){
     const input=make(value,unit);
     assert.equal(classifyObservationDisplay(input).displayCategory,'qualitative_finding');
+    assert.equal(classifyObservationDisplay({...input,evidence:input.evidence.map(e=>({...e,quote:e.quote.replace('合成项目','12 合成项目')}))}).displayCategory,'qualitative_finding');
     for(const flag of ['imageOnly','nameCorrected','ocrLowConfidence']){
       assert.equal(classifyObservationDisplay({...input,evidence:input.evidence.map(e=>({...e,[flag]:true}))}).displayCategory,'medical_candidate');
     }
@@ -2738,4 +2739,9 @@ test('verified qualitative table results stay in report detail without suppressi
   assert.equal(classifyObservationDisplay({...known,normalizationMatchedBy:'manual_exclusion'}).displayTier,'governance_only');
   assert.equal(classifyObservationDisplay({...known,evidence:[]}).displayTier,'governance_only');
   assert.equal(classifyObservationDisplay({...known,numericValue:8,resultText:'8'}).displayTier,'governance_only');
+  const numericOnlyDictionary={...make('阴性(-)','个/LPF'),canonicalName:'合成镜检项目',normalizationQuality:'excluded' as const,
+    normalizationMatchedBy:'builtin_alias',normalizationExcludedReason:'没有可靠数值'};
+  assert.equal(classifyObservationDisplay(numericOnlyDictionary).displayCategory,'qualitative_finding');
+  assert.equal(classifyObservationDisplay({...numericOnlyDictionary,evidence:[]}).displayTier,'governance_only');
+  assert.equal(classifyObservationDisplay({...numericOnlyDictionary,normalizationMatchedBy:'manual_exclusion'}).displayTier,'governance_only');
 });

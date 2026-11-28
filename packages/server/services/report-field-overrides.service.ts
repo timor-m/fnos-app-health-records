@@ -78,7 +78,7 @@ export const reportFieldKeyByColumn = new Map(reportFieldDefinitions.map((defini
 export function listManualReportFieldKeys(reportId: string) {
   const rows = getDatabase().prepare("SELECT field_key AS fieldKey FROM report_field_overrides WHERE report_id = ?")
     .all(reportId) as Array<{ fieldKey: ReportFieldKey }>;
-  return new Set(rows.map((row) => row.fieldKey));
+  return new Set(rows.filter(row=>String(row.fieldKey)!=='observation_display_order').map((row) => row.fieldKey));
 }
 
 export function listManualReportFieldOverrides(reportId: string) {

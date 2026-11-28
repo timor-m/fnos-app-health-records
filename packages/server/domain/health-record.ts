@@ -33,6 +33,7 @@ export type EvidenceRef = {
 };
 
 export type Observation = {
+  manualExcluded?:boolean;
   method?: string | null;
   examinationModality?: string | null;
   measurementSite?: string | null;
@@ -53,6 +54,7 @@ export type Observation = {
   referenceLow: number | null;
   referenceHigh: number | null;
   referenceText: string | null;
+  referenceSuggestion?: {low:number|null;high:number|null}|null;
   abnormalFlag: "high" | "low" | "abnormal" | "normal" | null;
   reportedAbnormalFlag: "high" | "low" | "abnormal" | "normal" | null;
   displayAbnormalFlag: "high" | "low" | "abnormal" | "normal" | null;
@@ -455,6 +457,7 @@ export type ReportDuplicateDecisionRecord = {
 };
 
 export type ReportDetail = ReportSummary & {
+  observationDisplayOrder?: {pages:Record<string,string[]>;revision:string|null};
   combinationUndo?: {id:string;sourceTitle:string;createdAt:string}|null;
   sourceVersion: number;
   pageAppend?: {originalRevision:number;recognizedRevision:number|null;state:string;reviewWarnings?:string[]};

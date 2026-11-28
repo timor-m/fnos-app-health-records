@@ -528,6 +528,7 @@ export type ObservationEvidence = {
 };
 
 export type Observation = {
+  manualExcluded?:boolean;
   method?: string | null;
   examinationModality?: string | null;
   measurementSite?: string | null;
@@ -548,6 +549,7 @@ export type Observation = {
   referenceLow: number | null;
   referenceHigh: number | null;
   referenceText: string | null;
+  referenceSuggestion?: {low:number|null;high:number|null}|null;
   referenceStatus: "trusted" | "raw_only" | "missing";
   referenceReason: string | null;
   abnormalFlag: "high" | "low" | "abnormal" | "normal" | null;
@@ -1177,6 +1179,7 @@ export type ReportStructuredSection = {
 };
 
 export type ReportDetail = ReportSummary & {
+  observationDisplayOrder?: {pages:Record<string,string[]>;revision:string|null};
   combinationUndo?: {id:string;sourceTitle:string;createdAt:string}|null;
   sourceVersion: number;
   pageAppend?: {originalRevision:number;recognizedRevision:number|null;state:string;reviewWarnings?:string[]};

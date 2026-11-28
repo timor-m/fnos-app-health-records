@@ -472,7 +472,7 @@ test("processes a long report as multiple persisted units and merges every page"
       SELECT COUNT(*) AS count FROM observations WHERE report_id = ?
     `).get(reportId) as { count: number }).count, 10);
     const counts = getDatabase().prepare(`
-      SELECT COUNT(*) AS total, SUM(status = 'completed') AS completed
+      SELECT COUNT(*) AS total, SUM(status IN ('completed', 'warning')) AS completed
       FROM ai_extraction_units WHERE job_id = ?
     `).get(jobId) as { total: number; completed: number };
     assert.equal(counts.total, execution.plan.unitCount);
@@ -2301,7 +2301,8 @@ test("does not create supplements for opaque repeated device-range rows", async 
     `).get(jobId) as { status: string; reason: string };
 
     assert.equal(supplementCalls, 0);
-    assert.equal(execution.warningUnits, 0);
+    // No additional call; the unresolved main unit still needs a visible warning.
+    assert.equal(execution.warningUnits, 1);
     assert.equal(execution.unmatchedCandidates, 1);
     assert.equal(unresolved.status, "unresolved");
     assert.match(unresolved.reason, /^ambiguous_layout:/);
@@ -2321,7 +2322,7 @@ test("finishes with a warning when an omission supplement still cannot be parsed
       };
     };
     const execution = await executeAiExtractionPlan(jobId, reportId, executor);
-    assert.equal(execution.warningUnits, 1);
+    assert.equal(execution.warningUnits, 2); // Both main and supplement remain incomplete.
     assert.equal(execution.unmatchedCandidates, 1);
     assert.equal(execution.result.fields.observations.length, 0);
     const unresolved = getDatabase().prepare(`

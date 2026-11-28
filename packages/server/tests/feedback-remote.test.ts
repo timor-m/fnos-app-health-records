@@ -55,6 +55,18 @@ test('upstream errors never expose response credentials, raw URLs or content',as
  await assert.rejects(sendFeedbackRequest('/tickets',{}, deps(broken)),(error:any)=>error.status===502&&!String(error).includes('SYNTHETIC_PRIVATE'));
 });
 
+test('installation statistics responses use the generic feedback error message',async()=>{
+ for(const payload of [
+  {success:false,code:'DEBUG_STATS_SKIPPED',message:'SYNTHETIC_PRIVATE'},
+  {success:false,data:{code:'DEBUG_STATS_SKIPPED'},message:'SYNTHETIC_PRIVATE'},
+ ]) {
+  await assert.rejects(
+   sendFeedbackRequest('/tickets',{},deps(async()=>Response.json(payload,{status:503}))),
+   (error:any)=>error.status===502&&(error.statusMessage||error.message)==='反馈服务暂不可用，请稍后重试'&&!String(error).includes('SYNTHETIC_PRIVATE'),
+  );
+ }
+});
+
 test('DEVICE_ID_CONFLICT and identity errors surface fixed messages without regenerating identity',async()=>{
  let resolved=0;
  const identity=syntheticIdentity();

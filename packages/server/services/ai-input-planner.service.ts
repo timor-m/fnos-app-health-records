@@ -1,7 +1,7 @@
 import { wrappedTableNameGroups } from "../utils/wrapped-table-name";
 import { createHash } from "node:crypto";
 import { measurementEvidenceRegions } from '../utils/measurement-bound';
-import { duplicatedOcrCodeName, duplicatedOcrResultName, recoverHeaderAlignedTable, uncoveredOcrResultIds, validOcrTableCell, type OcrTableCell } from "./ocr-table-structure";
+import { duplicatedOcrCodeName, duplicatedOcrResultName, isOcrTableQualitativeResult, recoverHeaderAlignedTable, uncoveredOcrResultIds, validOcrTableCell, type OcrTableCell } from "./ocr-table-structure";
 import { normalizeOcrTableHeader, isExplicitOcrTableHeader, isCurrentResultColumn, splitOcrTableCells, mappedOcrMeasurement, ocrProjectColumnGroups } from "./ocr-table-columns";
 import {
   measurementUnitPattern,
@@ -355,7 +355,7 @@ const reportContentRestartPattern =
 const directoryLinePattern = /^(?:目录|contents?)$|[.．·•…]{2,}\s*\d{1,3}\s*$/i;
 const businessNumberOnlyPattern = /^(?:[A-Z]{0,6}[-/]?)?\d{8,}(?:[-/]\d+)?$/i;
 const metadataRowPattern =
-  /(?:体检机构|体检编号|病历号|采样时间|报告时间|打印时间|初审时间|终检时间|申请时间|审核时间|报告医师)\s*[:：]/;
+  /(?:体检机构|体检编号|病历号|采样时间|报告时间|打印时间|初审时间|终检时间|申请时间|审核时间|报告医师|标本|样本号|ID号|科别|申请者|检验者|审核者|检验时间|接收时间|采集时间)\s*[:：]/;
 const referenceOnlyPattern = /^(?:参考值|参考范围|正常范围)\s*[:：]/;
 const tableOfContentsRowPattern =
   /^\s*\d{1,2}\s*[|｜]\s*[^|｜]{2,80}\s*[|｜]\s*\d{1,3}\s*$/;
@@ -2939,7 +2939,7 @@ function parseReferenceCell(
     return {low:Number(spacedRange[1]),high:Number(spacedRange[2]),text:value.normalize('NFKC').trim()};
   }
   const printed = value.normalize('NFKC').replace(/\s+/g,'').trim();
-  if (/^(?:阴性|阳性|弱阳性|正常|异常|未见(?:异常)?|未检出|可见)$/.test(printed)) {
+  if (isOcrTableQualitativeResult(printed) || /^(?:可见)$/.test(printed)) {
     return {low:null,high:null,text:printed};
   }
   /*
@@ -3311,7 +3311,7 @@ function parseLocalObservation(
   } else {
     if (singleCell || resultIndex < 0 || !nameCell || !resultText) return null;
     if (
-      !resultCellPattern.test(resultText) ||
+      (!resultCellPattern.test(resultText) && !(explicitMeasurement && isOcrTableQualitativeResult(resultText))) ||
       /^\d{4}[-/.年]\d{1,2}/.test(resultText)
     )
       return null;
@@ -3375,10 +3375,10 @@ function parseLocalObservation(
   const unit =
     unitIndex >= 0 && cells[unitIndex]
       ? explicitMeasurement ? credibleRepeatedTableUnit(cells[unitIndex], unitPattern) : cells[unitIndex].trim() || null
-      : knownUnitFromResult(resultText, unitPattern) ||
-        conservativeUnknownUnit(resultText) ||
+      : (isOcrTableQualitativeResult(resultText) ? null : knownUnitFromResult(resultText, unitPattern) ||
+        conservativeUnknownUnit(resultText)) ||
         inheritedUnit;
-  const numericMatch = resultText.match(
+  const numericMatch = isOcrTableQualitativeResult(resultText) ? null : resultText.match(
     /^[↑↓▲▼⬆⬇↗↘]?\s*(?:<=|>=|<|≤|>|≥)?\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)/,
   );
   const numericValue = numericMatch ? Number(numericMatch[1]) : null;
@@ -3407,7 +3407,7 @@ function parseLocalObservation(
     // A verified project/result grid establishes the source fact even when
     // its dictionary entry or unit is absent. Keep the source name; dictionary
     // normalization/trend admission still makes its own, separate decision.
-    const verifiedTableFact = explicitMeasurement && (numericValue !== null || categorical);
+    const verifiedTableFact = explicitMeasurement && (numericValue !== null || categorical || isOcrTableQualitativeResult(resultText));
     if (!verifiedTableFact && (!section || (!categorical && !structural && !safeBodyCompositionTotal)))
       return null;
   }
@@ -5232,7 +5232,12 @@ function annotatePageLines(
     const tableMeasurement = effectiveLine.projectHeaderCells && !effectiveLine.tableStructureUnsafe && !line.boundary
       && effectiveLine.sourceCells.length === tableHeader?.length
       ? mappedOcrMeasurement(effectiveLine.text, tableHeader?.join(" | ")) : null;
-    const structuredCandidate = Boolean(tableMeasurement
+    const tableNameIndex = tableHeader?.findIndex(cell => /^(项目名称|项目|名称|参数|检验项目|检测项目|测定项目)$/.test(cell)) ?? -1;
+    const incompleteTableRow = Boolean(effectiveLine.projectHeaderCells && effectiveLine.tableStructureUnsafe && !line.boundary
+      && effectiveLine.sourceCells.length === tableHeader?.length && tableNameIndex >= 0
+      && /\p{L}/u.test(effectiveLine.sourceCells[tableNameIndex]?.text || '')
+      && !metadataCandidatePattern.test(effectiveLine.text) && !metadataRowPattern.test(effectiveLine.text));
+    const structuredCandidate = incompleteTableRow || Boolean(tableMeasurement
       && !metadataCandidatePattern.test(tableMeasurement.name)
       && !/[。；;]/.test(tableMeasurement.result));
     const content = preservedChartAxis
@@ -5240,6 +5245,7 @@ function annotatePageLines(
           contentRole: "chart_axis" as const,
           candidateResolutionReason: "filtered_noise" as const,
         }
+      : incompleteTableRow ? {contentRole: 'measurement' as const, candidateResolutionReason: 'ambiguous_layout' as const}
       : classifyOcrContent({
           text: effectiveLine.text,
           boundary: line.boundary,
@@ -6039,8 +6045,7 @@ function parseLines(
       const members = group.filter(item => item.cell.column === index).map(item => item.line)
         .sort((a, b) => {
           const left = boxRect(a.box), right = boxRect(b.box);
-          return group[0].cell.row === (group[0].cell.headerRow ?? 0)
-            && left && right && verticalOverlap(left,right) >= .5
+          return left && right && verticalOverlap(left,right) >= .5
             ? left.left-right.left : (left?.top ?? a.index)-(right?.top ?? b.index);
         });
       return { index, text: members.map(item => item.text).join(" "),

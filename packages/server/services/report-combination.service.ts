@@ -129,7 +129,7 @@ function sourceNote(source: Row, targetId: string, actorId: string) {
         if (value)
             lines.push(`${label}：${value}`);
     }
-    const manual = getDatabase().prepare('SELECT field_key FROM report_field_overrides WHERE report_id=? ORDER BY field_key').all(source.id).map(r => String(r.field_key));
+    const manual = getDatabase().prepare("SELECT field_key FROM report_field_overrides WHERE report_id=? AND field_key<>'observation_display_order' ORDER BY field_key").all(source.id).map(r => String(r.field_key));
     if (manual.length)
         lines.push('原报告的人工校对字段已按保存后的内容保留。');
     const text = lines.join('\n');

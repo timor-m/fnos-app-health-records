@@ -306,6 +306,7 @@ export function updateManualObservation(
   reportId: string,
   observationId: string,
   input: Record<string, unknown>,
+  options: { deferNormalization?: boolean } = {},
 ) {
   const report = managedReport(user, reportId);
   const db = getDatabase();
@@ -339,8 +340,7 @@ export function updateManualObservation(
   const changedFields = (Object.keys(fields) as Array<keyof EditableObservationFields>)
     .filter((key) => (current[key] ?? null) !== (fields[key] ?? null));
   if ((current.currentCanonicalKey || null) !== canonicalKey) changedFields.push("canonicalKey" as keyof EditableObservationFields);
-  db.exec("BEGIN IMMEDIATE");
-  try {
+  runInTransaction(db, () => {
     if (input.expectedSourceVersion !== undefined) {
       const version = db.prepare('SELECT source_version AS version FROM reports WHERE id=?').get(reportId) as {version:number};
       if (!Number.isInteger(input.expectedSourceVersion) || input.expectedSourceVersion !== version.version) {
@@ -384,12 +384,8 @@ export function updateManualObservation(
       INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, detail_json)
       VALUES (?, ?, 'observation.manual_update', 'observation', ?, ?)
     `).run(createId("audit"), user.id, observationId, JSON.stringify({ memberId: report.memberId, reportId, fields: changedFields }));
-    db.exec("COMMIT");
-  } catch (error) {
-    rollbackAfterError(db);
-    throw error;
-  }
-  normalizeReportObservations(reportId);
+  });
+  if (!options.deferNormalization) normalizeReportObservations(reportId);
 }
 
 export function deleteManualObservation(user: RequestUser, reportId: string, observationId: string) {

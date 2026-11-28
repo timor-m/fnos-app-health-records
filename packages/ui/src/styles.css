@@ -1301,8 +1301,8 @@ h1, h2, h3, p, dl, dt, dd { margin: 0; }
 .observation-review-loading { padding: 24px; display: grid; gap: 16px; }
 .observation-all-title p { color: var(--muted); font-size: 12px; }
 .observation-all-actions { display: flex; align-items: center; gap: 6px; }
-.observation-add-button, .bone-density-add-button { flex: 0 0 auto; white-space: nowrap; }
-.modal-panel.observation-all-modal > header :is(.observation-add-button, .bone-density-add-button) { display: inline-flex; flex-flow: row nowrap; gap: 4px; width: auto; min-width: 62px; height: 36px; padding: 0 10px; border-radius: 999px; background: var(--brand-softer); color: var(--brand-strong); }
+.observation-all-actions > button { flex: 0 0 auto; }
+.modal-panel.observation-all-modal > header .observation-all-actions > .soft-action-button { display: inline-flex; align-items: center; justify-content: center; flex-flow: row nowrap; white-space: nowrap; gap: 4px; width: auto; min-width: 62px; height: 36px; padding: 0 10px; border-radius: 999px; background: var(--brand-softer); color: var(--brand-strong); }
 .observation-all-body { flex: 1; min-height: 0; overflow: hidden; overscroll-behavior: contain; }
 .observation-all-layout {
   min-height: 0; height: 100%; display: grid;
@@ -1315,7 +1315,7 @@ h1, h2, h3, p, dl, dt, dd { margin: 0; }
 .observation-all-list { grid-area: list; }
 .observation-source-panel { grid-area: source; }
 .observation-edit-panel { grid-area: editor; }
-.observation-all-list { padding: 14px 16px 18px; display: grid; align-content: start; gap: 16px; border-right: 1px solid var(--line); }
+.observation-all-list { padding: 14px 16px 18px; display: grid; align-content: start; gap: 12px; border-right: 1px solid var(--line); }
 .observation-source-panel,
 .observation-edit-panel { background: var(--fill-2); }
 .observation-source-panel { padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 10px; border-right: 1px solid var(--line); }
@@ -3051,12 +3051,11 @@ input[type="date"]::-webkit-calendar-picker-indicator { opacity: .5; cursor: poi
   .observation-tier-section > header { align-items: flex-start; flex-direction: column; gap: 2px; }
   .observation-panel-footer { min-height: 42px; }
   .modal-panel.observation-all-modal { width: 100%; height: auto; max-height: 88vh; max-height: 88dvh; border-radius: 20px 20px 0 0; }
-  .observation-all-modal > header { padding: 14px 12px 12px 16px; gap: 8px; }
-  .observation-all-modal > header > div:first-child { flex: 1 1 auto; }
+  .observation-all-modal > header { padding: 14px 12px 12px 16px; gap: 8px; flex-wrap: wrap; }
+  .observation-all-modal > header > div:first-child { flex: 1 1 150px; }
   .observation-all-modal > header h3 { font-size: 16px; }
-  .observation-all-modal > header .observation-all-actions { flex: 0 0 auto; flex-flow: row nowrap; gap: 4px; }
-  .observation-all-actions :is(.observation-add-button, .bone-density-add-button) { display: inline-flex; flex-flow: row nowrap; white-space: nowrap; gap: 4px; min-height: 36px; }
-  .observation-all-actions :is(.observation-add-button, .bone-density-add-button) svg { flex-shrink: 0; }
+  .observation-all-modal > header .observation-all-actions { flex: 0 1 auto; max-width: 100%; margin-left: auto; flex-flow: row wrap; gap: 4px; }
+  .observation-all-actions .soft-action-button svg { flex-shrink: 0; }
   .observation-all-body { flex: 0 1 auto; overflow: auto; }
   .observation-all-layout { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-areas: "list"; }
   .observation-all-list { max-height: none; padding: 10px 14px calc(16px + var(--safe-bottom)); overflow: visible; border-right: 0; }

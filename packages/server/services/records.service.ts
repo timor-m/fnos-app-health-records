@@ -21,6 +21,10 @@ import { assertRestoreAdministrator, restoreAccessPolicy, type RestoreAccessPoli
 import { evaluateDuplicatePair } from "./report-duplicate-evidence";
 import { getReportExaminations } from "./report-examination.service";
 import { mappedOcrMeasurement, isExplicitOcrTableHeader } from './ocr-table-columns';
+import { isOcrTableQualitativeResult } from './ocr-table-structure';
+import { cleanIndicatorName } from '../utils/indicator-name';
+import {observationReferenceSuggestion} from './observation-reference-suggestion.service';
+import {readObservationDisplayOrder} from './observation-display-order.service';
 import { examinationDuplicateResolver } from "./examination-duplicate.service";
 import { buildDuplicateSnapshot } from "./report-duplicate-snapshot.service";
 import { appendReviewWarnings } from "./page-append-result-guard.service";
@@ -968,9 +972,42 @@ export function classifyObservationDisplay(input: {
   manualReviewed?: boolean;
   trendAdmission?: ReturnType<typeof assessTrendAdmission>;
 }): Pick<Observation, "displayTier" | "displayCategory" | "displayReason"> {
+  const itemName = String(input.itemName || "")
+    .normalize("NFKC")
+    .trim();
+  const sectionName = String(input.sectionName || "")
+    .normalize("NFKC")
+    .trim();
+  const resultText = String(input.resultText || "")
+    .normalize("NFKC")
+    .trim();
+  const context = `${sectionName} ${itemName}`;
+  const qualitativeResult =
+    input.numericValue == null &&
+    !String(input.unit || "").trim() &&
+    /^(?:阴性|阳性|弱阳性|可疑阳性|未检出|未见|正常|异常|未见异常|未见明显异常|[-—–－])$/i.test(
+      resultText,
+    );
+  // Extended laboratory spellings require the verified current result cell,
+  // not a word occurring anywhere in an OCR quote or a historical column.
+  const structuredQualitative = input.numericValue == null
+    && (!input.unit?.trim() || /^(?:个)?\/[HL]P(?:F)?$/i.test(input.unit.trim()))
+    && (isOcrTableQualitativeResult(resultText) || /^(?:[-+±]{4}|\d+(?:\.\d+)?\s*[-~～]\s*\d+(?:\.\d+)?)$/.test(resultText))
+    && Array.isArray(input.evidence) && input.evidence.some(entry => {
+      const evidence = entry as {quote?:string;table?:{headerText?:string;headerSourceLineIds?:string[];rowSourceLineIds?:string[]}} | null;
+      const table=evidence?.table;
+      if (!evidence?.quote || !table?.headerSourceLineIds?.length || !table.rowSourceLineIds?.length
+        || !table.headerText || !isExplicitOcrTableHeader(table.headerText)) return false;
+      const measurement=mappedOcrMeasurement(evidence.quote,table.headerText);
+      const compact=(value:string)=>value.normalize('NFKC').replace(/\s+/g,'');
+      return measurement && compact(cleanIndicatorName(measurement.name,{tableOrdinal:true}).name)===compact(cleanIndicatorName(itemName,{tableOrdinal:true}).name)
+        && compact(measurement.result)===compact(resultText);
+    });
   const designGatedQualitative = Boolean(input.canonicalName && input.numericValue == null
     && input.normalizationMatchedBy !== 'manual_exclusion'
-    && isDesignGatedQualitativeExclusion(input.normalizationExcludedReason));
+    && isDesignGatedQualitativeExclusion(input.normalizationExcludedReason))
+    || Boolean(structuredQualitative && input.normalizationMatchedBy !== 'manual_exclusion'
+      && input.normalizationExcludedReason === '没有可靠数值');
   if (
     (input.normalizationQuality === "excluded" && !designGatedQualitative) ||
     isPolicyFilteredNormalization(input.normalizationMatchedBy)
@@ -1021,37 +1058,6 @@ export function classifyObservationDisplay(input: {
     };
   }
 
-  const itemName = String(input.itemName || "")
-    .normalize("NFKC")
-    .trim();
-  const sectionName = String(input.sectionName || "")
-    .normalize("NFKC")
-    .trim();
-  const resultText = String(input.resultText || "")
-    .normalize("NFKC")
-    .trim();
-  const context = `${sectionName} ${itemName}`;
-  const qualitativeResult =
-    input.numericValue == null &&
-    !String(input.unit || "").trim() &&
-    /^(?:阴性|阳性|弱阳性|可疑阳性|未检出|未见|正常|异常|未见异常|未见明显异常|[-—–－])$/i.test(
-      resultText,
-    );
-  // Extended laboratory spellings require the verified current result cell,
-  // not a word occurring anywhere in an OCR quote or a historical column.
-  const structuredQualitative = input.numericValue == null
-    && (!input.unit?.trim() || /^(?:个)?\/[HL]P(?:F)?$/i.test(input.unit.trim()))
-    && /^(?:[-+±]{1,4}|无|未查见|未检出|未见(?:异常)?|阴性|阳性|弱阳性|正常|异常|清亮|浑浊|[浅深棕褐黄红黑绿白灰淡]{1,3}色|稀便|糊状|软便|硬便|成形|不成形|\d+(?:\.\d+)?\s*[-~～]\s*\d+(?:\.\d+)?)$/.test(resultText)
-    && Array.isArray(input.evidence) && input.evidence.some(entry => {
-      const evidence = entry as {quote?:string;table?:{headerText?:string;headerSourceLineIds?:string[];rowSourceLineIds?:string[]}} | null;
-      const table=evidence?.table;
-      if (!evidence?.quote || !table?.headerSourceLineIds?.length || !table.rowSourceLineIds?.length
-        || !table.headerText || !isExplicitOcrTableHeader(table.headerText)) return false;
-      const measurement=mappedOcrMeasurement(evidence.quote,table.headerText);
-      const compact=(value:string)=>value.normalize('NFKC').replace(/\s+/g,'');
-      return measurement && compact(measurement.name)===compact(itemName)
-        && compact(measurement.result)===compact(resultText);
-    });
   const evidenceQuotes = Array.isArray(input.evidence)
     ? input.evidence.flatMap((entry) => {
         if (!entry || typeof entry !== "object") return [];
@@ -1415,10 +1421,12 @@ export function getReportDetail(
           : row.canonicalValue,
         manualReviewed: Boolean(row.manualReviewed),
         manualCreated: Boolean(row.manualCreated),
+        manualExcluded: row.normalizationMatchedBy==='manual_exclusion',
         requiresVisualReview: !row.manualReviewed && Array.isArray(evidence) && evidence.some(entry => entry.imageOnly === true || entry.nameCorrected === true || entry.ocrLowConfidence === true),
         referenceLow: reference.low,
         referenceHigh: reference.high,
         referenceText: reference.text,
+        referenceSuggestion: observationReferenceSuggestion(row),
         abnormalFlag: interpretation.rawFlag,
         reportedAbnormalFlag: interpretation.rawFlag,
         displayAbnormalFlag: interpretation.effectiveFlag,
@@ -1794,6 +1802,7 @@ export function getReportDetail(
     clinicians: parseJson(row.cliniciansJson, {}),
     pages,
     observations,
+    observationDisplayOrder: readObservationDisplayOrder(reportId),
     morphologyFindings,
     diagnoses,
     medications,
@@ -6571,6 +6580,7 @@ const auditActionTitles: Record<string, string> = {
   "report.duplicate_operation_failed": "报告整理失败",
   "observation.manual_create": "手动添加指标",
   "observation.manual_update": "校对指标",
+  "report.observation_order": "调整指标显示顺序",
   "observation.manual_delete": "删除手动指标",
   "maintenance.govern_indicator": "处理未匹配指标",
   "maintenance.undo_indicator_governance": "撤销指标处理",

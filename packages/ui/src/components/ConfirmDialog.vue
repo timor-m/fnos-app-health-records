@@ -109,11 +109,11 @@ async function changeChoice(event: Event) {
 <style scoped>
 .confirm-modal:has(.confirm-points) { width: min(460px, 100%); }
 .confirm-points { display: grid; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; container-type: inline-size; }
-.confirm-points li { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 2px; align-items: center; }
-.confirm-points li span { white-space: nowrap; font-size: 14px; line-height: 22px; }
+.confirm-points li { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 2px; align-items: start; }
+.confirm-points li span { white-space: normal; overflow-wrap: anywhere; font-size: 14px; line-height: 22px; }
 .confirm-points li::before {
   content: ""; width: 8px; height: 8px; border-radius: 50%;
-  background: currentColor; justify-self: center;
+  background: currentColor; justify-self: center; margin-top: 7px;
 }
 @container (max-width: 390px) {
   .confirm-points li span { font-size: 12px; line-height: 20px; }
