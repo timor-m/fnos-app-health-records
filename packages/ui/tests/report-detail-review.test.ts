@@ -15,6 +15,7 @@ vi.mock("../src/composables/useConfirm", () => ({ useConfirm: () => ({ ask: conf
 vi.mock("../src/composables/useToast", () => ({ useToast: () => ({ show: vi.fn() }) }));
 vi.mock("../src/composables/useScrollLock", () => ({ useScrollLock: () => {} }));
 
+import {parseReferenceRules} from "../../shared/reference-rule-parser";
 import FormSelect from "../src/components/FormSelect.vue";
 import ReportDetail from "../src/components/ReportDetail.vue";
 
@@ -123,6 +124,17 @@ it('previews verified reference suggestions and updates only untouched automatic
   await referenceInput(wrapper,'参考范围原文').setValue('男:0-1 女:1-2');
   expect((referenceInput(wrapper,'参考下限').element as HTMLInputElement).value).toBe('-5');
   expect((referenceInput(wrapper,'参考上限').element as HTMLInputElement).value).toBe('');
+  expect(fetchMock.mock.calls.some(([,init])=>init?.method==='PUT')).toBe(false);
+ }finally{wrapper.unmount();}
+});
+
+it('previews only explicit age conditions and removes the preview when absent without saving drafts',async()=>{
+ const wrapper=await mountReview('obs-1');
+ try{
+  await referenceInput(wrapper,'参考范围原文').setValue('女性（>21岁）：合成范围');
+  expect(wrapper.text()).toContain('原文年龄条件：>21岁');
+  await referenceInput(wrapper,'参考范围原文').setValue('成人：合成范围');
+  expect(wrapper.text()).not.toContain('原文年龄条件：');
   expect(fetchMock.mock.calls.some(([,init])=>init?.method==='PUT')).toBe(false);
  }finally{wrapper.unmount();}
 });
@@ -792,12 +804,29 @@ it('preserves an explicit bone measurement method during an ordinary value edit'
 });
 
 describe('local original narrative grouping',()=>{
+ const readyDetail={...detailPayload,originalNarrativeSourceStatus:'ready',pages:[{id:'p1',pageNumber:1,mimeType:'image/png'}]};
+ it.each([
+  ['no_pages', [], '缺少报告原件'],
+  ['missing_ocr', readyDetail.pages, '请先完成本地识别'],
+ ] as const)('prevents submitting original grouping when the source is %s',async(status,pages,message)=>{
+  fetchMock.mockImplementation(async(input:RequestInfo|URL)=>String(input).includes('/api/reports/r1?')
+   ? jsonResponse({...readyDetail,originalNarrativeSourceStatus:status,pages})
+   : String(input).endsWith('/notes') ? jsonResponse({notes:[],canManage:false}) : jsonResponse([]));
+  const wrapper=await mountReview('');
+  try {
+   const button=wrapper.findAll('button').find(b=>b.text()==='仅更新原文分组')!;
+   expect(button.attributes('disabled')).toBeDefined();
+   expect(wrapper.text()).toContain(message);
+   await button.trigger('click');
+   expect(callsTo('/refresh-original-narratives')).toHaveLength(0);
+  }finally{wrapper.unmount();}
+ });
  it('updates the four-field display locally without submitting AI or reprocess jobs',async()=>{
   let refreshed=false;
   fetchMock.mockImplementation(async (input:RequestInfo|URL)=>{
    const url=String(input).replace('?includeDuplicateCandidates=false','');
    if(url.endsWith('/refresh-original-narratives')) {refreshed=true;return jsonResponse({updatedFields:['impression'],protectedFields:['summary'],unresolvedFields:[],sourceVersion:8});}
-   if(url.endsWith('/api/reports/r1')) return jsonResponse({...detailPayload,summary:'人工概述原文。',impression:refreshed?'【第 1 页 · 胸部CT · 结论】\n完整结论原文。':'旧结论',sourceVersion:refreshed?8:7});
+   if(url.endsWith('/api/reports/r1')) return jsonResponse({...readyDetail,summary:'人工概述原文。',impression:refreshed?'【第 1 页 · 胸部CT · 结论】\n完整结论原文。':'旧结论',sourceVersion:refreshed?8:7});
    if(url.includes('jobs'))return jsonResponse([]);
    if(url.includes('/original/status'))return jsonResponse({status:'ready'});
    return jsonResponse({},404);
@@ -818,7 +847,7 @@ describe('local original narrative grouping',()=>{
   fetchMock.mockImplementation(async (input:RequestInfo|URL)=>{
    const url=String(input).replace('?includeDuplicateCandidates=false','');
    if(url.endsWith('/refresh-original-narratives'))return new Response(JSON.stringify({ok:false,error:{message:'报告已发生变化，请刷新后重试'}}),{status:409,headers:{'content-type':'application/json'}});
-   if(url.endsWith('/api/reports/r1'))return jsonResponse({...detailPayload,impression:'原有结论。'});
+   if(url.endsWith('/api/reports/r1'))return jsonResponse({...readyDetail,impression:'原有结论。'});
    if(url.includes('jobs'))return jsonResponse([]);
    if(url.includes('/original/status'))return jsonResponse({status:'ready'});
    return jsonResponse({},404);
@@ -832,4 +861,41 @@ describe('local original narrative grouping',()=>{
    expect(callsTo('/refresh-original-narratives')).toHaveLength(1);
   }finally{wrapper.unmount();}
  });
+});
+
+
+it('shows grouped references once in overview cards and suppresses repeated indicator names',async()=>{
+ const referenceText='采样状态=静息：2-8；采样状态=活动：3-9';
+ const rules=parseReferenceRules({text:referenceText,unit:'U/L',verified:true});
+ fetchMock.mockImplementation(async(input:RequestInfo|URL)=>String(input).replace('?includeDuplicateCandidates=false','').endsWith('/api/reports/r1')?jsonResponse({...detailPayload,observations:[{...observation,sectionName:observation.itemName,unit:'U/L',referenceText,referenceRules:{rules,selection:{status:'missing_context',ruleId:null},reviewStatus:'unconfirmed',computed:'unresolved',context:{facts:{}}}}]}):String(input).endsWith('/notes')?jsonResponse({notes:[],canManage:false}):jsonResponse([]));
+ const w=await mountReview('');
+ try{const panel=w.get('.observation-panel');expect(panel.findAll('.reference-rule-summary')).toHaveLength(1);expect(panel.text()).toContain('采样状态：静息');expect(panel.text()).not.toContain(referenceText);expect(panel.find('.observation-meta').exists()).toBe(false);}finally{w.unmount();}
+});
+
+it('guards reference drafts when closing all observations by button or backdrop', async () => {
+ const referenceText = '采样状态=静息：2-8；采样状态=活动：3-9';
+ const rules = parseReferenceRules({text:referenceText, unit:'U/L', verified:true});
+ const row = {...observation, referenceText, referenceRules:{rules,selection:{status:'missing_context',ruleId:null},reviewStatus:'unconfirmed',computed:'unresolved',context:{facts:{}}}};
+ fetchMock.mockImplementation(async (input:RequestInfo|URL) =>
+  String(input).split('?')[0].endsWith('/api/reports/r1')
+   ? jsonResponse({...detailPayload,observations:[row]})
+   : String(input).endsWith('/notes') ? jsonResponse({notes:[],canManage:false}) : jsonResponse([]));
+ const wrapper = await mountReview('');
+ try {
+  await wrapper.findAll('button').find(button => button.text().includes('查看全部'))!.trigger('click');
+  const panel = wrapper.get('.reference-rules-panel');
+  await panel.get('summary').trigger('click');
+  await panel.get('button').trigger('click');
+  await panel.get('input[type=checkbox]').setValue(true);
+  await panel.get('textarea').setValue('0-2');
+  confirmAsk.mockImplementationOnce(options => queueMicrotask(() => options.onCancel()));
+  await wrapper.get('.observation-all-actions button[title="关闭"]').trigger('click');
+  await flushPromises();
+  expect(wrapper.get('.reference-rules-panel textarea').element.value).toBe('0-2');
+  confirmAsk.mockImplementationOnce(options => queueMicrotask(() => options.run()));
+  await wrapper.get('.observation-all-backdrop').trigger('click');
+  await flushPromises();
+  expect(confirmAsk).toHaveBeenCalledTimes(2);
+  expect(wrapper.find('.observation-all-modal').exists()).toBe(false);
+ } finally { wrapper.unmount(); }
 });

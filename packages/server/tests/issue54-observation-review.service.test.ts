@@ -1,6 +1,8 @@
+import {writeDatabaseSnapshot} from '../database/snapshot';
+import {describeObservationReference,saveObservationReferenceReview} from '../services/observation-reference-rules.service';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,mkdirSync,copyFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {getDatabase,closeDatabaseForTests} from '../database/client';
@@ -9,7 +11,7 @@ import {parseReferenceBounds} from '../../shared/reference-bounds';
 import {observationReferenceSuggestion} from '../services/observation-reference-suggestion.service';
 import {reviewObservations} from '../services/observation-batch-review.service';
 import {readObservationDisplayOrder,saveObservationDisplayOrder} from '../services/observation-display-order.service';
-import {getReportDetail} from '../services/records.service';
+import {getReportDetail,listTrendSeries} from '../services/records.service';
 import {normalizeReportObservations,ensureBuiltinIndicatorCatalog} from '../services/indicator-normalization.service';
 import {updateManualObservation} from '../services/observation-field-overrides.service';
 import {buildDuplicateSnapshot} from '../services/report-duplicate-snapshot.service';
@@ -132,4 +134,199 @@ test('display order survives reload and uniquely matched reparse ids without cha
  reopened.prepare("UPDATE observations SET evidence_json=? WHERE id='a-reparsed'").run(JSON.stringify([{pageId:'p2',pageNumber:2,quote:'changed source'}]));
  assert.deepEqual(readObservationDisplayOrder('report').pages.p1,['b']);
  save({});assert.deepEqual(readObservationDisplayOrder('report').pages,{});assert.notEqual(readObservationDisplayOrder('report').revision,saved.revision);
+}));
+
+test('report detail derives explicit age conditions from saved reference text without changing bounds or clinical version',()=>fixture(db=>{
+ db.prepare("UPDATE observations SET reference_text=? WHERE id='a'").run('年龄≥21岁：合成范围');
+ const initial=version();
+ const detail=getReportDetail(user,'report',{includeDuplicateCandidates:false});
+ const a=detail.observations.find(o=>o.id==='a')!;
+ assert.equal(a.referenceAgeConditions?.[0].minimum,21);
+ assert.equal(a.referenceAgeConditions?.[0].minimumInclusive,true);
+ assert.equal(a.referenceAgeConditions?.[0].maximum,null);
+ assert.deepEqual(detail.observations.find(o=>o.id==='b')!.referenceAgeConditions,[]);
+ assert.equal(a.referenceLow,null);assert.equal(a.referenceHigh,null);assert.equal(version(),initial);
+ assert.deepEqual(getReportDetail(user,'report',{includeDuplicateCandidates:false}).observations.find(o=>o.id==='a')?.referenceAgeConditions,a.referenceAgeConditions);
+}));
+
+
+test('reference confirmation is per observation, revision guarded, revocable and stale after source changes',()=>fixture(db=>{
+ db.prepare("UPDATE observations SET reference_text='男性：0-10；女性：0-20' WHERE id='a'").run();
+ const first=describeObservationReference('report','a');
+ assert.equal(first.reviewStatus,'unconfirmed');assert.equal(first.rules.length,2);
+ const confirmed=saveObservationReferenceReview(user,'report','a',{action:'confirm',ruleId:first.rules[1].id,facts:{sex:'female'},
+  expectedSourceVersion:version(),expectedReferenceRevision:first.revision,expectedFingerprint:first.fingerprint});
+ assert.equal(confirmed.computed,'normal');assert.equal(confirmed.reviewStatus,'confirmed');
+ const savedDetail=getReportDetail(user,'report',{includeDuplicateCandidates:false}).observations.find(o=>o.id==='a')!;
+ assert.equal(savedDetail.displayAbnormalFlag,'normal');assert.equal(savedDetail.referenceHigh,null);assert.equal(savedDetail.referenceText,'男性：0-10；女性：0-20');
+ const selectedRule=savedDetail.referenceRules?.rules.find(rule=>rule.id===savedDetail.referenceRules?.selection.ruleId);
+ assert.equal(selectedRule?.range.kind==='numeric'?selectedRule.range.interval.high?.value:null,20);assert.equal(savedDetail.abnormalSource,'reference_range');
+ assert.equal(describeObservationReference('report','b').reviewStatus,'unconfirmed');
+ assert.throws(()=>saveObservationReferenceReview(user,'report','a',{action:'revoke',expectedSourceVersion:version(),expectedReferenceRevision:first.revision,expectedFingerprint:first.fingerprint}),/已更新/);
+ db.prepare("UPDATE observations SET result_text='4',numeric_value=4 WHERE id='a'").run();
+ const stale=describeObservationReference('report','a');assert.equal(stale.reviewStatus,'stale');assert.equal(stale.computed,'unresolved');assert.equal(stale.selection.status,'needs_review');
+ const revoked=saveObservationReferenceReview(user,'report','a',{action:'revoke',expectedSourceVersion:version(),expectedReferenceRevision:stale.revision,expectedFingerprint:stale.fingerprint});
+ assert.equal(revoked.reviewStatus,'unconfirmed');
+ const history=JSON.parse(String(db.prepare("SELECT value_json FROM report_field_overrides WHERE field_key='observation_reference_reviews'").get()!.value_json)).history;
+ assert.equal(history.length,2);assert.equal(history[0].next.selectedRuleId,first.rules[1].id);assert.equal(history[1].next,null);
+ assert.equal(history[0].next.rules.length,2);
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action='report.reference_review'").get()!.n,2);
+}));
+
+test('reference confirmations reject permission, invalid facts, known contradictions and incomplete rules atomically',()=>fixture(db=>{
+ db.prepare("UPDATE health_members SET sex='male' WHERE id='member'").run();
+ db.prepare("UPDATE observations SET reference_text='女性：0-20' WHERE id='a'").run();
+ const first=describeObservationReference('report','a');
+ const input={action:'confirm',ruleId:first.rules[0].id,expectedSourceVersion:version(),expectedReferenceRevision:first.revision,expectedFingerprint:first.fingerprint};
+ const before=version();
+ assert.throws(()=>saveObservationReferenceReview({...user,id:'viewer'},'report','a',input));
+ assert.throws(()=>saveObservationReferenceReview(user,'report','a',input),/不符/);
+ assert.throws(()=>saveObservationReferenceReview(user,'report','a',{...input,facts:{menopause:'guess'}}),/无效/);
+ assert.throws(()=>saveObservationReferenceReview(user,'report','a',{...input,referenceText:'无法识别的参考范围'}),/尚未完整解析/);
+ assert.equal(version(),before);
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM report_field_overrides WHERE field_key='observation_reference_reviews'").get()!.n,0);
+}));
+
+
+test('reference confirmation, revocation and member demographics invalidate existing trend snapshots',()=>fixture(db=>{
+ const revision=()=>Number(db.prepare("SELECT desired_revision AS n FROM trend_snapshot_members WHERE member_id='member'").get()!.n);
+ const initial=revision(),first=describeObservationReference('report','a');
+ const confirmed=saveObservationReferenceReview(user,'report','a',{action:'confirm',ruleId:first.rules[0].id,expectedSourceVersion:version(),expectedReferenceRevision:first.revision,expectedFingerprint:first.fingerprint});
+ assert.ok(revision()>initial);
+ const afterConfirm=revision();
+ saveObservationReferenceReview(user,'report','a',{action:'revoke',expectedSourceVersion:version(),expectedReferenceRevision:confirmed.revision,expectedFingerprint:confirmed.fingerprint});
+ assert.ok(revision()>afterConfirm);
+ const afterRevoke=revision();
+ db.prepare("UPDATE health_members SET birth_date='2001-01-01',sex='female' WHERE id='member'").run();
+ assert.ok(revision()>afterRevoke);
+ assert.equal(db.prepare("SELECT full_rebuild AS n FROM trend_snapshot_members WHERE member_id='member'").get()!.n,1);
+}));
+
+
+test('reference reviews and full confirmation history survive a normal database snapshot and reopen',()=>fixture(db=>{
+ const first=describeObservationReference('report','a');
+ const confirmed=saveObservationReferenceReview(user,'report','a',{action:'confirm',ruleId:first.rules[0].id,expectedSourceVersion:version(),expectedReferenceRevision:first.revision,expectedFingerprint:first.fingerprint});
+ const storage=process.env.STORAGE_DIR!,snapshot=join(storage,'snapshots','reference.sqlite'),restored=join(storage,'restored');
+ writeDatabaseSnapshot(db,snapshot);closeDatabaseForTests();
+ mkdirSync(join(restored,'db'),{recursive:true});copyFileSync(snapshot,join(restored,'db','health-records.sqlite'));
+ process.env.STORAGE_DIR=restored;
+ try{
+  const reopened=describeObservationReference('report','a');assert.equal(reopened.reviewStatus,'confirmed');assert.equal(reopened.revision,confirmed.revision);
+  const json=String(getDatabase().prepare("SELECT value_json FROM report_field_overrides WHERE field_key='observation_reference_reviews'").get()!.value_json);
+  assert.equal(JSON.parse(json).history[0].next.rules.length,1);
+ }finally{closeDatabaseForTests();process.env.STORAGE_DIR=storage;}
+}));
+
+test('source-stable reparse preserves a confirmation across ids but duplicate sources cannot inherit it',()=>fixture(db=>{
+ const first=describeObservationReference('report','a');
+ saveObservationReferenceReview(user,'report','a',{action:'confirm',ruleId:first.rules[0].id,expectedSourceVersion:version(),expectedReferenceRevision:first.revision,expectedFingerprint:first.fingerprint});
+ const clone=(id:string)=>db.prepare(`INSERT INTO observations(id,report_id,item_name,result_text,numeric_value,unit,reference_text,evidence_json)
+ SELECT ?,report_id,item_name,result_text,numeric_value,unit,reference_text,evidence_json FROM observations WHERE id='a'`).run(id);
+ clone('replacement');db.prepare("DELETE FROM observations WHERE id='a'").run();
+ assert.equal(describeObservationReference('report','replacement').reviewStatus,'confirmed');
+ db.prepare(`INSERT INTO observations(id,report_id,item_name,result_text,numeric_value,unit,reference_text,evidence_json)
+ SELECT 'duplicate',report_id,item_name,result_text,numeric_value,unit,reference_text,evidence_json FROM observations WHERE id='replacement'`).run();
+ assert.equal(describeObservationReference('report','replacement').reviewStatus,'stale');
+ assert.equal(describeObservationReference('report','duplicate').computed,'unresolved');
+}));
+
+
+test('each trend point retains its own confirmed age rule and never inherits the newest report range',()=>fixture(db=>{
+ db.prepare("DELETE FROM observations WHERE id IN ('b','c','d')").run();
+ db.prepare("UPDATE health_members SET birth_date='2000-01-01' WHERE id='member'").run();
+ db.prepare("UPDATE reports SET report_issued_at='2020-01-01' WHERE id='other'").run();
+ db.prepare("UPDATE observations SET item_name='ALT',unit='U/L',reference_text='<21岁：1-4；≥21岁：2-6',evidence_json='[]'").run();
+ normalizeReportObservations('report');normalizeReportObservations('other');
+ for(const [reportId,id,index] of [['report','a',1],['other','foreign',0]] as const){
+  const state=describeObservationReference(reportId,id);
+  const sourceVersion=Number(db.prepare('SELECT source_version AS n FROM reports WHERE id=?').get(reportId)!.n);
+  saveObservationReferenceReview(user,reportId,id,{action:'confirm',ruleId:state.rules[index].id,expectedSourceVersion:sourceVersion,expectedReferenceRevision:state.revision,expectedFingerprint:state.fingerprint});
+ }
+ const series=listTrendSeries(user,'member').find(item=>item.indicatorKey==='liver_alt')!;
+ assert.ok(series,JSON.stringify(listTrendSeries(user,'member').map(item=>({key:item.indicatorKey,name:item.name}))));assert.equal(series.pointCount,2);
+ const old=series.points.find(point=>point.reportId==='other')!,recent=series.points.find(point=>point.reportId==='report')!;
+ assert.equal(old.referenceHigh,4);assert.equal(recent.referenceHigh,6);
+ assert.equal(old.referenceDecision?.selection.ruleId,'reference-1');assert.equal(recent.referenceDecision?.selection.ruleId,'reference-2');
+ assert.equal(old.referenceDecision?.reviewStatus,'confirmed');assert.equal(recent.referenceDecision?.reviewStatus,'confirmed');
+}));
+
+test('saving an unrelated indicator edit after choosing a range does not overwrite original reference fields',()=>fixture(db=>{
+ const original='男性：0-10；女性：0-20';db.prepare("UPDATE observations SET reference_text=? WHERE id='a'").run(original);
+ const first=describeObservationReference('report','a');
+ saveObservationReferenceReview(user,'report','a',{action:'confirm',ruleId:first.rules[1].id,facts:{sex:'female'},expectedSourceVersion:version(),expectedReferenceRevision:first.revision,expectedFingerprint:first.fingerprint});
+ const item=getReportDetail(user,'report',{includeDuplicateCandidates:false}).observations.find(o=>o.id==='a')!;
+ updateManualObservation(user,'report','a',{itemName:item.itemName,resultText:item.resultText,numericValue:item.numericValue,unit:item.unit,referenceText:item.referenceText,referenceLow:item.referenceLow,referenceHigh:item.referenceHigh,expectedVersion:version()});
+ const row=db.prepare("SELECT reference_text AS text,reference_low AS low,reference_high AS high FROM observations WHERE id='a'").get()!;
+ assert.equal(row.text,original);assert.equal(row.low,null);assert.equal(row.high,null);
+}));
+
+test('explicit report markers stay separate when a confirmed rule computes a conflicting result',()=>fixture(db=>{
+ db.prepare("UPDATE observations SET abnormal_flag='high' WHERE id='a'").run();
+ const state=describeObservationReference('report','a');
+ saveObservationReferenceReview(user,'report','a',{action:'confirm',ruleId:state.rules[0].id,expectedSourceVersion:version(),expectedReferenceRevision:state.revision,expectedFingerprint:state.fingerprint});
+ const item=getReportDetail(user,'report',{includeDuplicateCandidates:false}).observations.find(o=>o.id==='a')!;
+ assert.equal(item.reportedAbnormalFlag,'high');assert.equal(item.referenceRules?.computed,'normal');
+ assert.equal(item.displayAbnormalFlag,null);assert.equal(item.abnormalConflict,true);
+}));
+
+test('a confirmed qualitative rule compares known result tokens without forcing the result into numeric trends',()=>fixture(db=>{
+ db.prepare("UPDATE observations SET result_text='阳性(+)',numeric_value=NULL,reference_text='女性：阴性(-)' WHERE id='a'").run();
+ const state=describeObservationReference('report','a');
+ saveObservationReferenceReview(user,'report','a',{action:'confirm',ruleId:state.rules[0].id,facts:{sex:'female'},expectedSourceVersion:version(),expectedReferenceRevision:state.revision,expectedFingerprint:state.fingerprint});
+ const item=getReportDetail(user,'report',{includeDuplicateCandidates:false}).observations.find(o=>o.id==='a')!;
+ assert.equal(item.referenceRules?.computed,'abnormal');assert.equal(item.displayAbnormalFlag,'abnormal');
+ assert.equal(item.numericValue,null);assert.notEqual(item.displayTier,'primary');
+}));
+
+
+test('reference confirmation does not attest a low confidence result or inconsistent scalar',()=>fixture(db=>{
+ db.prepare("UPDATE observations SET evidence_json=? WHERE id='a'").run(JSON.stringify([{ocrLowConfidence:true,quote:'Synthetic'}]));
+ const state=describeObservationReference('report','a');
+ const confirmed=saveObservationReferenceReview(user,'report','a',{action:'confirm',ruleId:state.rules[0].id,expectedSourceVersion:version(),expectedReferenceRevision:state.revision,expectedFingerprint:state.fingerprint});
+ assert.equal(confirmed.reviewStatus,'confirmed');assert.equal(confirmed.computed,'unresolved');assert.match(confirmed.calculationReason!,/指标核对/);
+ db.prepare("UPDATE observations SET numeric_value=4 WHERE id='b'").run();
+ const b=describeObservationReference('report','b');
+ const inconsistent=saveObservationReferenceReview(user,'report','b',{action:'confirm',ruleId:b.rules[0].id,expectedSourceVersion:version(),expectedReferenceRevision:b.revision,expectedFingerprint:b.fingerprint});
+ assert.equal(inconsistent.computed,'unresolved');
+}));
+
+test('a failure after saving reference metadata rolls back the confirmation, report version and audit together',()=>fixture(db=>{
+ const state=describeObservationReference('report','a'),before=version();
+ db.exec("CREATE TEMP TRIGGER reject_reference_audit BEFORE INSERT ON audit_logs WHEN NEW.action='report.reference_review' BEGIN SELECT RAISE(ABORT,'synthetic reference failure'); END");
+ assert.throws(()=>saveObservationReferenceReview(user,'report','a',{action:'confirm',ruleId:state.rules[0].id,expectedSourceVersion:before,expectedReferenceRevision:state.revision,expectedFingerprint:state.fingerprint}),/synthetic reference failure/);
+ assert.equal(version(),before);
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM report_field_overrides WHERE field_key='observation_reference_reviews'").get()!.n,0);
+ assert.equal(describeObservationReference('report','a').reviewStatus,'unconfirmed');
+}));
+
+
+test('report-specific condition facts are validated from rules and survive confirmation reload',()=>fixture(db=>{
+ db.prepare("UPDATE observations SET reference_text='采样状态=静息：0-10；采样状态=活动：0-20' WHERE id='a'").run();
+ const first=describeObservationReference('report','a');
+ const input={action:'confirm',ruleId:first.rules[0].id,expectedSourceVersion:version(),expectedReferenceRevision:first.revision,expectedFingerprint:first.fingerprint};
+ for(const facts of [{'report:采样状态':'任意值'},{'report:额外条件':'静息'},{menopause:'pre'}])assert.throws(()=>saveObservationReferenceReview(user,'report','a',{...input,facts}),/无效/);
+ const confirmed=saveObservationReferenceReview(user,'report','a',{...input,facts:{'report:采样状态':'静息'}});
+ assert.equal(confirmed.computed,'normal');
+ const reloaded=describeObservationReference('report','a');assert.equal(reloaded.reviewStatus,'confirmed');assert.equal(reloaded.context.facts['report:采样状态'],'静息');
+ assert.equal(getReportDetail(user,'report',{includeDuplicateCandidates:false}).observations.find(o=>o.id==='a')!.displayAbnormalFlag,'normal');
+}));
+
+test('trusted plain ranges agree in report detail and stored counting flags at open and closed boundaries',()=>fixture(db=>{
+ ensureBuiltinIndicatorCatalog();
+ const cases=[['a','2-8',4,'normal'],['b','<8',8,'high'],['c','>2',2,'low'],['d','≤8',8,'normal']] as const;
+ for(const [id,text,value] of cases){
+  const evidence=[{pageNumber:1,table:{sourceMap:{reference:{text,headerText:'参考范围',confidence:1,sourceLineIds:['ref']}}}}];
+  db.prepare('UPDATE observations SET result_text=?,numeric_value=?,reference_text=?,evidence_json=? WHERE id=?')
+   .run(String(value),value,text,JSON.stringify(evidence),id);
+ }
+ db.prepare("UPDATE observations SET item_name='ALT',unit='U/L' WHERE id='b'").run();
+ normalizeReportObservations('report');
+ const trend=listTrendSeries(user,'member').find(series=>series.indicatorKey==='liver_alt');
+ assert.equal(trend?.points[0]?.displayAbnormalFlag,'high');
+ const detail=getReportDetail(user,'report',{includeDuplicateCandidates:false});
+ for(const [id,,,expected] of cases){
+  const observation=detail.observations.find(item=>item.id===id)!;
+  assert.equal(observation.displayAbnormalFlag,expected,id);
+  assert.equal(db.prepare('SELECT display_abnormal_flag AS flag FROM observations WHERE id=?').get(id)!.flag,expected,id);
+ }
 }));

@@ -1,3 +1,8 @@
+import {reportTypes} from '../../shared/health-categories';
+import { getOriginalNarrativeSourceStatus } from './report-original-narrative-refresh.service';
+import type {ReferenceDecision} from "../../shared/reference-rules";
+import { referenceDecisionForPoint, createReportReferenceRuleReader, referenceFromRules, interpretationFromRules } from "./observation-reference-rules.service";
+import { parseReferenceAgeConditions } from "../../shared/reference-age-conditions";
 import {trendCardKey} from '../../shared/trend-card';
 import {measurementTrendIdentity,measurementBaseKey} from '../../shared/measurement-trend-identity';
 import {isCardiacMeasurement,parseCardiacSeriesKey,cardiacContextLabel,unresolvedCardiacMeasurementName} from '../../shared/cardiac-measurements';
@@ -650,20 +655,7 @@ function duplicateSourceRowsForMember(user: RequestUser, memberId: string) {
   );
 }
 
-const allowedReportTypes = new Set([
-  "checkup",
-  "laboratory",
-  "imaging",
-  "ultrasound",
-  "functional",
-  "pathology",
-  "outpatient",
-  "inpatient",
-  "prescription",
-  "billing",
-  "vaccination",
-  "other",
-]);
+const allowedReportTypes = new Set<string>(reportTypes);
 const allowedReportStatuses = new Set([
   "needs_review",
   "ready",
@@ -1293,6 +1285,7 @@ export function getReportDetail(
     });
   const detailOcrLineCache = new Map<string, Array<{ id: string; text: string }>>();
   const admissionReport = row;
+  const readReferenceRules=createReportReferenceRuleReader(reportId);
   const observations = suppressDuplicateMeasurementCandidates(getDatabase()
     .prepare(
       `
@@ -1354,8 +1347,10 @@ export function getReportDetail(
             hospitalName: row.examinationInstitution || admissionReport.hospitalName, reportType: admissionReport.reportType,
             reportIssuedAt: row.examinationId ? row.examinationTime : admissionReport.reportIssuedAt }),
       });
-      const reference = assessPersistedObservationReference(row);
-      const interpretation = assessObservationInterpretation({
+      const ruleState=readReferenceRules(row.id);
+      const originalReference=assessPersistedObservationReference(row);
+      const reference = referenceFromRules(ruleState,originalReference);
+      const interpretation = interpretationFromRules(ruleState,assessObservationInterpretation({
         storedFlag: row.abnormalFlag,
         resultText: row.resultText,
         supportingText: (Array.isArray(evidence) ? evidence : []).map(
@@ -1367,7 +1362,7 @@ export function getReportDetail(
         referenceHigh: reference.high,
         dictionaryReference: reference.status === "missing" && !reference.reason
           ? dictionaryReferenceForUnit(row.dictionaryReferenceJson, row.canonicalKey, row.catalogDefaultUnit, row.unit) : null,
-      });
+      }));
       const firstEvidence = Array.isArray(evidence) && evidence.length
         ? evidence[0]
         : null;
@@ -1423,10 +1418,12 @@ export function getReportDetail(
         manualCreated: Boolean(row.manualCreated),
         manualExcluded: row.normalizationMatchedBy==='manual_exclusion',
         requiresVisualReview: !row.manualReviewed && Array.isArray(evidence) && evidence.some(entry => entry.imageOnly === true || entry.nameCorrected === true || entry.ocrLowConfidence === true),
-        referenceLow: reference.low,
-        referenceHigh: reference.high,
-        referenceText: reference.text,
+        referenceLow: originalReference.low,
+        referenceHigh: originalReference.high,
+        referenceText: row.referenceText,
         referenceSuggestion: observationReferenceSuggestion(row),
+        referenceAgeConditions: parseReferenceAgeConditions(row.referenceText),
+        referenceRules: ruleState,
         abnormalFlag: interpretation.rawFlag,
         reportedAbnormalFlag: interpretation.rawFlag,
         displayAbnormalFlag: interpretation.effectiveFlag,
@@ -1801,6 +1798,7 @@ export function getReportDetail(
     identifiers: parseJson(row.identifiersJson, {}),
     clinicians: parseJson(row.cliniciansJson, {}),
     pages,
+    originalNarrativeSourceStatus: getOriginalNarrativeSourceStatus(reportId),
     observations,
     observationDisplayOrder: readObservationDisplayOrder(reportId),
     morphologyFindings,
@@ -5098,6 +5096,7 @@ export type TrendComputationOptions = {
   memberId?: string;
   userId?: string;
   readOnly?: boolean;
+  reportType?: string;
   changedReports?: Set<string>;
   previousKeys?: Set<string>;
   contribution?: (reportId: string, seriesKey: string) => void;
@@ -5106,7 +5105,8 @@ export type TrendComputationOptions = {
 // Internal calculation entry: workers pass a member, never a fabricated user.
 // Authorization belongs to HTTP/query services; the worker has a read-only connection.
 export function computeTrendSeries(options: TrendComputationOptions) {
-  const {memberId, userId} = options;
+  const {memberId, userId, reportType} = options;
+  const seriesKey = (indicatorKey: string, unit: string | null) => trendSeriesKey(indicatorKey, unit, reportType);
   if (!memberId && !userId) throw new Error('Trend computation requires a member');
   const trendCatalog = activeTrendCatalog(options.readOnly);
   const pinnedKeys = memberId && userId
@@ -5165,6 +5165,7 @@ export function computeTrendSeries(options: TrendComputationOptions) {
       r.id AS reportId,
       r.member_id AS memberId,
       r.title AS reportTitle,
+      r.source_version AS reportSourceVersion,
       r.report_type AS reportType,
       r.status AS reportStatus,
       CASE WHEN ex.id IS NULL THEN ${reportDisplayDateSql} ELSE ex.occurred_at END AS reportIssuedAt,
@@ -5185,12 +5186,13 @@ export function computeTrendSeries(options: TrendComputationOptions) {
     WHERE COALESCE(NULLIF(TRIM(o.normalized_name), ''), NULLIF(TRIM(o.item_name), '')) IS NOT NULL
       AND r.status <> 'trashed'
       AND r.deleted_at IS NULL
+      ${reportType ? 'AND r.report_type = ?' : ''}
       AND (? IS NULL OR r.member_id = ?)
       AND n.quality IN ('high', 'medium', 'low', 'excluded')
     ORDER BY COALESCE(${reportDisplayDateSql}, r.created_at), r.id, o.id
   `,
     )
-    .all(...(userId ? [userId] : []), memberId || null, memberId || null) as Array<{
+    .all(...(userId ? [userId] : []), ...(reportType ? [reportType] : []), memberId || null, memberId || null) as Array<{
     observationId: string;
     name: string;
     memberId: string;
@@ -5226,6 +5228,7 @@ export function computeTrendSeries(options: TrendComputationOptions) {
     dictionaryReferenceJson: string | null;
     reportId: string;
     reportTitle: string;
+    reportSourceVersion: number;
     reportType: string;
     reportStatus: string;
     examinationId: string | null; timeKind: string; timePrecision: string; timeStatus: string; timeText: string | null;
@@ -5239,6 +5242,7 @@ export function computeTrendSeries(options: TrendComputationOptions) {
   const comparisonContexts = comparisonContextsForReports(
     new Set(rows.map((row) => row.reportId)),
   );
+  const referenceReaders=new Map<string,ReturnType<typeof createReportReferenceRuleReader>>();
   const mappedRows = rows.map((row) => {
     const admission = assessTrendAdmission(row);
     const rawContext = row.examinationId ? {method:row.examinationMethod,specimen:row.examinationSpecimen} : comparisonContexts.get(row.reportId);
@@ -5255,7 +5259,10 @@ export function computeTrendSeries(options: TrendComputationOptions) {
     const rawTrendUnit =
       normalizeTrendUnit(row.unit) ||
       inferTrendUnitFromResultText(row.resultText);
-    const reference = assessPersistedObservationReference(row);
+    const reader=referenceReaders.get(row.reportId)||createReportReferenceRuleReader(row.reportId);
+    referenceReaders.set(row.reportId,reader);
+    const ruleState=reader(row.observationId);
+    const reference = referenceFromRules(ruleState,assessPersistedObservationReference(row));
     const rawTrendNumericValue =
       numericValue === null
         ? null
@@ -5304,7 +5311,7 @@ export function computeTrendSeries(options: TrendComputationOptions) {
     const trendReferenceReason = referenceConversionFailed
       ? "参考范围单位无法可靠换算，已停止用于跨报告自动比较"
       : reference.reason;
-    const interpretation = assessObservationInterpretation({
+    const interpretation = interpretationFromRules(ruleState,assessObservationInterpretation({
       storedFlag: row.abnormalFlag,
       resultText: row.resultText,
       supportingText: [evidence?.quote || null],
@@ -5317,7 +5324,7 @@ export function computeTrendSeries(options: TrendComputationOptions) {
         reference.status === "missing" && !reference.reason
           ? dictionaryReferenceForUnit(row.dictionaryReferenceJson, row.canonicalKey, row.catalogDefaultUnit, usesCanonical ? row.canonicalUnit : row.unit)
           : null,
-    });
+    }));
     return {
       ...row,
       admission,
@@ -5348,6 +5355,7 @@ export function computeTrendSeries(options: TrendComputationOptions) {
       trendExplanation: usesCanonical
         ? row.normalizationExplanation || row.catalogExplanation
         : null,
+      referenceDecision:referenceDecisionForPoint(ruleState),
       trendReferenceLow,
       trendReferenceHigh,
       referenceStatus: trendReferenceStatus,
@@ -5371,8 +5379,8 @@ export function computeTrendSeries(options: TrendComputationOptions) {
   });
   const affected = options.changedReports ? new Set(options.previousKeys) : null;
   for (const row of mappedRows) {
-    const key = trendSeriesKey(row.trendKey, row.trendUnit);
-    const excludedKey = row.canonicalKey ? trendSeriesKey(measurementTrendIdentity(row.canonicalKey,row), row.canonicalUnit || normalizeTrendUnit(row.catalogDefaultUnit)) : null;
+    const key = seriesKey(row.trendKey, row.trendUnit);
+    const excludedKey = row.canonicalKey ? seriesKey(measurementTrendIdentity(row.canonicalKey,row), row.canonicalUnit || normalizeTrendUnit(row.catalogDefaultUnit)) : null;
     options.contribution?.(row.reportId, key);
     if (excludedKey) options.contribution?.(row.reportId, excludedKey);
     if (options.changedReports?.has(row.reportId)) {
@@ -5380,8 +5388,8 @@ export function computeTrendSeries(options: TrendComputationOptions) {
       if (excludedKey) affected!.add(excludedKey);
     }
   }
-  const enrichedRows = affected ? mappedRows.filter(row => affected.has(trendSeriesKey(row.trendKey, row.trendUnit))
-    || Boolean(row.canonicalKey && affected.has(trendSeriesKey(measurementTrendIdentity(row.canonicalKey,row), row.canonicalUnit || normalizeTrendUnit(row.catalogDefaultUnit))))) : mappedRows;
+  const enrichedRows = affected ? mappedRows.filter(row => affected.has(seriesKey(row.trendKey, row.trendUnit))
+    || Boolean(row.canonicalKey && affected.has(seriesKey(measurementTrendIdentity(row.canonicalKey,row), row.canonicalUnit || normalizeTrendUnit(row.catalogDefaultUnit))))) : mappedRows;
   const evidenceEntries = (value: string): unknown[] => { const parsed = parseJson<unknown>(value, []); return Array.isArray(parsed) ? parsed : []; };
   const standardAnchors = new Set(mappedRows.filter(row => row.admission.kind === 'standard').flatMap(row =>
     evidenceEntries(row.evidenceJson).map(entry => `${row.reportId}:${duplicateMeasurementAnchorKey(row.numericValue!, entry)}`)));
@@ -5395,7 +5403,7 @@ export function computeTrendSeries(options: TrendComputationOptions) {
       row.canonicalKey &&
       row.canonicalName &&
       row.normalizationQuality &&
-      ["low", "excluded"].includes(row.normalizationQuality),
+      (!row.admission.eligible || row.timeStatus === "pending"),
     ),
   );
   const pageKeys = new Set(
@@ -5457,6 +5465,9 @@ export function computeTrendSeries(options: TrendComputationOptions) {
       numericValue: number | null;
       unit: string | null;
       reason: string;
+      reportSourceVersion: number;
+      examinationId: string | null;
+      timeStatus: string;
       quality: "low" | "excluded";
       evidenceQuote: string | null;
       sourceLineIds: string[];
@@ -5471,7 +5482,7 @@ export function computeTrendSeries(options: TrendComputationOptions) {
     }>
   >();
   for (const row of excludedRows) {
-    const key = trendSeriesKey(measurementTrendIdentity(row.canonicalKey!,row), row.canonicalUnit || normalizeTrendUnit(row.catalogDefaultUnit));
+    const key = seriesKey(measurementTrendIdentity(row.canonicalKey!,row), row.canonicalUnit || normalizeTrendUnit(row.catalogDefaultUnit));
     const sourcePageNumber =
       row.evidenceTable?.pageNumber || row.evidencePageNumber;
     const sourcePage = sourcePageNumber
@@ -5489,11 +5500,16 @@ export function computeTrendSeries(options: TrendComputationOptions) {
       resultText: row.resultText,
       numericValue: row.parsedNumericValue,
       unit: row.unit,
+      reportSourceVersion: row.reportSourceVersion,
+      examinationId: row.examinationId,
+      timeStatus: row.timeStatus,
       reason:
+        (!row.admission.eligible && row.admission.reason) ||
+        (row.timeStatus === "pending" ? "请先确认检查时间，确认后会出现在趋势图上" : null) ||
         row.normalizationExcludedReason ||
         row.normalizationReason ||
         "趋势质量不足，未纳入默认趋势",
-      quality: row.normalizationQuality as "low" | "excluded",
+      quality: row.normalizationQuality === "low" ? "low" : "excluded",
       evidenceQuote: row.evidenceQuote,
       sourceLineIds: lineEvidence.rowLineIds,
       resultLineIds: lineEvidence.resultLineIds,
@@ -5531,6 +5547,9 @@ export function computeTrendSeries(options: TrendComputationOptions) {
         numericValue: number | null;
         unit: string | null;
         reason: string;
+        reportSourceVersion: number;
+        examinationId: string | null;
+        timeStatus: string;
         quality: "low" | "excluded";
         evidenceQuote: string | null;
         sourceLineIds: string[];
@@ -5567,6 +5586,7 @@ export function computeTrendSeries(options: TrendComputationOptions) {
         referenceLow: number | null;
         referenceHigh: number | null;
         referenceText: string | null;
+        referenceDecision?:ReferenceDecision|null;
         referenceStatus: ObservationReferenceStatus;
         referenceReason: string | null;
         comparisonMethod: string | null;
@@ -5596,7 +5616,7 @@ export function computeTrendSeries(options: TrendComputationOptions) {
     }
   >();
   for (const row of pointsWithEvidence) {
-    const key = trendSeriesKey(row.trendKey, row.trendUnit);
+    const key = seriesKey(row.trendKey, row.trendUnit);
     const builtin = trendCatalog.get(row.canonicalKey || row.trendKey) || null;
     const rowPlacement = trendPlacementFor({
       category: builtin?.category || row.trendCategory,
@@ -5677,6 +5697,7 @@ export function computeTrendSeries(options: TrendComputationOptions) {
       referenceLow: row.trendReferenceLow,
       referenceHigh: row.trendReferenceHigh,
       referenceText: row.trendReferenceText,
+      referenceDecision:row.referenceDecision,
       referenceStatus: row.referenceStatus,
       referenceReason: row.referenceReason,
       comparisonMethod: row.comparisonMethod,
@@ -5702,7 +5723,7 @@ export function computeTrendSeries(options: TrendComputationOptions) {
     });
   }
 
-  if (memberId && getDatabase().prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='measurement_observations'").get()) {
+  if ((!reportType || reportType === 'measurement') && memberId && getDatabase().prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='measurement_observations'").get()) {
     const measurementRows = getDatabase().prepare(`
       SELECT o.id AS observationId, o.canonical_key AS canonicalKey, o.display_name AS displayName,
         o.result_text AS resultText, o.numeric_value AS numericValue, o.unit, o.canonical_value AS canonicalValue,
@@ -5722,7 +5743,8 @@ export function computeTrendSeries(options: TrendComputationOptions) {
     }>;
     for (const row of measurementRows) {
       const trendUnit = row.canonicalUnit || row.unit;
-      const key = trendSeriesKey(row.canonicalKey, trendUnit);
+      const key = seriesKey(row.canonicalKey, trendUnit);
+      if (affected && !affected.has(key)) continue;
       const builtin = trendCatalog.get(row.canonicalKey) || null;
       if (!groups.has(key)) {
         groups.set(key, {
@@ -6581,6 +6603,7 @@ const auditActionTitles: Record<string, string> = {
   "observation.manual_create": "手动添加指标",
   "observation.manual_update": "校对指标",
   "report.observation_order": "调整指标显示顺序",
+  "report.reference_review": "核对指标参考范围",
   "observation.manual_delete": "删除手动指标",
   "maintenance.govern_indicator": "处理未匹配指标",
   "maintenance.undo_indicator_governance": "撤销指标处理",

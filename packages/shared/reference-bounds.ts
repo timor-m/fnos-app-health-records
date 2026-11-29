@@ -1,7 +1,7 @@
 export type ReferenceBounds = { low: number | null; high: number | null };
 
 /** Only a whole, unambiguous interval or limit; no demographic/clinical inference. */
-export function parseReferenceBounds(value: unknown): ReferenceBounds | null {
+export function parseReferenceBounds(value: unknown, options: {allowCalendarLikeRange?:boolean} = {}): ReferenceBounds | null {
   if (typeof value !== 'string') return null;
   const text = value.normalize('NFKC').trim().replace(/[−﹣]/g, '-');
   const number = '[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[eE][+-]?\\d+)?';
@@ -9,7 +9,7 @@ export function parseReferenceBounds(value: unknown): ReferenceBounds | null {
   if (range) {
     const low = Number(range[1]), high = Number(range[2]);
     if (!Number.isFinite(low) || !Number.isFinite(high) || low > high) return null;
-    if ([low, high].every(n => Number.isInteger(n) && n >= 1900 && n <= 2100)) return null;
+    if (!options.allowCalendarLikeRange && [low, high].every(n => Number.isInteger(n) && n >= 1900 && n <= 2100)) return null;
     return {low, high};
   }
   const limit = text.match(new RegExp(`^(<=|>=|<|>|≤|≥|小于|大于|不高于|不低于)\\s*(${number})$`));

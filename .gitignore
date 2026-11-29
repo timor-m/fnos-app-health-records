@@ -19,3 +19,5 @@ dictionary/remote/manifest.json
 secrets/
 .docker-test-data/
 /reports/
+
+/packages/ui/.env.development.local

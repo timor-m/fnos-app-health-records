@@ -200,3 +200,57 @@ it('applies a saved personal group, refreshes edits to the selected group and re
   expect(new URLSearchParams(reads().at(-1)![0].split('?')[1]).get('group')).toBe('');
  } finally {wrapper.unmount();}
 });
+
+it('filters by source and reloads history and review details for the scoped series',async()=>{
+ const mixed={...sampleTrend(['2','3']),excludedPoints:[{}]};
+ const laboratory={...sampleTrend(['2']),excludedPoints:[{}]};
+ const scopedKey='scoped-laboratory-series';
+ const scopedRequests:string[]=[];
+ request.mockImplementation(async(path:string,init?:RequestInit)=>{
+  if(path.startsWith('trends/snapshot?')){
+   const filtered=new URLSearchParams(path.split('?')[1]).get('reportType')==='laboratory';
+   const overview=snapshotOverview([filtered?laboratory:mixed]);
+   if(filtered)overview.firstSection!.items[0].snapshotKey=scopedKey;
+   return overview;
+  }
+  const {keys:[key]}=JSON.parse(String(init?.body));
+  if(key===scopedKey)scopedRequests.push(path);
+  const points=key===scopedKey?laboratory.points:mixed.points;
+  return {version:1,items:[{key,data:path.endsWith('/details')?{excludedPoints:[]}:points}]};
+ });
+ const wrapper=render();
+ try{
+  await flushPromises();await vi.advanceTimersByTimeAsync(32);await flushPromises();
+  await wrapper.get('.morphology-history-toggle').trigger('click');await flushPromises();
+  expect(wrapper.findAll('.trend-points > article')).toHaveLength(2);
+  const filter=wrapper.findAllComponents({name:'FormSelect'}).find(select=>select.props('ariaLabel')==='报告来源')!;
+  filter.vm.$emit('update:modelValue','laboratory');
+  await vi.advanceTimersByTimeAsync(300);await flushPromises();
+  expect(wrapper.get('.trend-filter-summary').text()).toContain('检验（化验单）');
+  await wrapper.get('.morphology-history-toggle').trigger('click');await vi.advanceTimersByTimeAsync(32);await flushPromises();
+  expect(wrapper.findAll('.trend-points > article')).toHaveLength(1);
+  await wrapper.get('.trend-review-toggle').trigger('click');await flushPromises();
+  expect(scopedRequests).toContain('trends/snapshot/charts');expect(scopedRequests).toContain('trends/snapshot/details');
+  filter.vm.$emit('update:modelValue','all');await vi.advanceTimersByTimeAsync(300);await flushPromises();
+  const overviewReads=request.mock.calls.filter(([path])=>path.startsWith('trends/snapshot?'));
+  expect(new URLSearchParams(overviewReads.at(-1)![0].split('?')[1]).has('reportType')).toBe(false);
+ }finally{wrapper.unmount();}
+});
+
+it('keeps the source selector available without showing mixed results if a source request fails',async()=>{
+ const item=sampleTrend(['3']);
+ request.mockImplementation(async(path:string,init?:RequestInit)=>{
+  if(path==='trends/snapshot/charts')return snapshotParts([item],init);
+  if(new URLSearchParams(path.split('?')[1]).get('reportType'))throw new Error('来源读取失败');
+  return snapshotOverview([item]);
+ });
+ const wrapper=render();
+ try{
+  await flushPromises();
+  const filter=wrapper.findAllComponents({name:'FormSelect'}).find(select=>select.props('ariaLabel')==='报告来源')!;
+  filter.vm.$emit('update:modelValue','laboratory');await vi.advanceTimersByTimeAsync(300);await flushPromises();
+  expect(wrapper.text()).toContain('来源读取失败');expect(wrapper.find('.trend-card').exists()).toBe(false);
+  filter.vm.$emit('update:modelValue','all');await vi.advanceTimersByTimeAsync(300);await flushPromises();
+  expect(wrapper.find('.trend-card').exists()).toBe(true);
+ }finally{wrapper.unmount();}
+});

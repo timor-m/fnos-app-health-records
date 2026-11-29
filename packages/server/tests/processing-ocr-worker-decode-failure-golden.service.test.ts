@@ -85,7 +85,8 @@ test("isolates corrupt, disguised, and permanently undecodable OCR inputs withou
   process.env.STORAGE_DIR = directory;
   process.env.LOG_DIR = join(directory, "logs");
   process.env.OCR_WORKER_TIMEOUT_MS = "1000";
-  process.env.OCR_WORKER_STARTUP_TIMEOUT_MS = "500";
+  // Allow interpreter startup under the full suite; fault cases still assert their specific failures.
+  process.env.OCR_WORKER_STARTUP_TIMEOUT_MS = "10000";
   try {
     const fakeModules = join(directory, "python-modules");
     const pilDirectory = join(fakeModules, "PIL");
@@ -373,7 +374,7 @@ class RapidOCR:
     await assert.rejects(
       () => getReportPagePreviewFile(manager, pdfUpload.reportId, pdfPage.id),
       (error: unknown) =>
-        (error as { statusCode?: number })?.statusCode ===
+        ((error as { status?: number })?.status ?? (error as { statusCode?: number })?.statusCode) ===
         fixture.expected.previewFailureStatusCode,
     );
   } finally {

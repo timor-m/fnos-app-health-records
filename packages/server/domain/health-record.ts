@@ -1,3 +1,5 @@
+import type { ReferenceRule, RuleContext, RuleSelection } from "../../shared/reference-rules";
+import type { ReferenceAgeCondition } from "../../shared/reference-age-conditions";
 export type ReportStatus =
   | "uploading"
   | "queued"
@@ -54,6 +56,16 @@ export type Observation = {
   referenceLow: number | null;
   referenceHigh: number | null;
   referenceText: string | null;
+  referenceRules?: {
+    rules: ReferenceRule[]; context: RuleContext; selection: RuleSelection;
+    computed: 'normal'|'high'|'low'|'abnormal'|'unresolved';
+    reviewStatus: 'confirmed'|'stale'|'unconfirmed';
+    calculationReason?:string|null;
+    reviewText?:string|null;
+    history?:Array<{action:'confirm'|'revoke';at:string;by:string;ruleText:string|null}>;
+    confirmedBy: string|null; confirmedAt: string|null; revision: string|null; fingerprint: string;
+  };
+  referenceAgeConditions?: ReferenceAgeCondition[];
   referenceSuggestion?: {low:number|null;high:number|null}|null;
   abnormalFlag: "high" | "low" | "abnormal" | "normal" | null;
   reportedAbnormalFlag: "high" | "low" | "abnormal" | "normal" | null;
@@ -460,6 +472,7 @@ export type ReportDetail = ReportSummary & {
   observationDisplayOrder?: {pages:Record<string,string[]>;revision:string|null};
   combinationUndo?: {id:string;sourceTitle:string;createdAt:string}|null;
   sourceVersion: number;
+  originalNarrativeSourceStatus: "no_pages" | "missing_ocr" | "ready";
   pageAppend?: {originalRevision:number;recognizedRevision:number|null;state:string;reviewWarnings?:string[]};
   createdAt: string;
   updatedAt: string;

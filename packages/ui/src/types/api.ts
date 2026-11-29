@@ -1,3 +1,5 @@
+import type { ReferenceRule, RuleContext, RuleSelection, ReferenceDecision } from "../../../shared/reference-rules";
+import type { ReferenceAgeCondition } from "../../../shared/reference-age-conditions";
 export type ApiResponse<T> = {
   ok: boolean;
   data: T;
@@ -549,6 +551,16 @@ export type Observation = {
   referenceLow: number | null;
   referenceHigh: number | null;
   referenceText: string | null;
+  referenceRules?: {
+    rules: ReferenceRule[]; context: RuleContext; selection: RuleSelection;
+    computed: 'normal'|'high'|'low'|'abnormal'|'unresolved';
+    reviewStatus: 'confirmed'|'stale'|'unconfirmed';
+    calculationReason?:string|null;
+    reviewText?:string|null;
+    history?:Array<{action:'confirm'|'revoke';at:string;by:string;ruleText:string|null}>;
+    confirmedBy: string|null; confirmedAt: string|null; revision: string|null; fingerprint: string;
+  };
+  referenceAgeConditions?: ReferenceAgeCondition[];
   referenceSuggestion?: {low:number|null;high:number|null}|null;
   referenceStatus: "trusted" | "raw_only" | "missing";
   referenceReason: string | null;
@@ -718,6 +730,9 @@ export type MorphologyTrackingResponse = {
 };
 
 export type TrendExcludedPoint = {
+  reportSourceVersion?: number;
+  examinationId?: string | null;
+  timeStatus?: string;
   observationId: string;
   reportId: string;
   reportTitle: string;
@@ -769,6 +784,7 @@ export type TrendPoint = {
   referenceLow: number | null;
   referenceHigh: number | null;
   referenceText: string | null;
+  referenceDecision?:ReferenceDecision|null;
   referenceStatus: "trusted" | "raw_only" | "missing";
   referenceReason: string | null;
   abnormalFlag: "high" | "low" | "abnormal" | "normal" | null;
@@ -1179,6 +1195,7 @@ export type ReportStructuredSection = {
 };
 
 export type ReportDetail = ReportSummary & {
+  originalNarrativeSourceStatus?: "no_pages" | "missing_ocr" | "ready";
   observationDisplayOrder?: {pages:Record<string,string[]>;revision:string|null};
   combinationUndo?: {id:string;sourceTitle:string;createdAt:string}|null;
   sourceVersion: number;

@@ -27,10 +27,17 @@ describe('API error compatibility', () => {
     expect(() => parseApiPayload(200, true, '{"ok":false,"error":{"message":"业务失败"}}')).toThrow('业务失败');
     expect(parseApiPayload(200, true, '{"ok":true,"data":42}')).toBe(42);
   });
-  it('handles HTML, invalid JSON and null without technical details', () => {
-    for (const text of ['<html>secret proxy</html>', 'invalid', 'null']) {
-      expect(() => parseApiPayload(502, false, text)).toThrow('服务器返回了无法识别的数据，请稍后重试');
-    }
+  it.each([
+    [404, 'private proxy details', '找不到接口'],
+    [403, '<html>private</html>', '访问受限'],
+    [502, '<html>private</html>', '应用服务暂时不可用'],
+    [200, '', '空响应'],
+    [200, '<!DOCTYPE html><html>private</html>', '接口返回了网页'],
+    [200, 'private invalid JSON', '接口响应格式异常'],
+    [200, 'null', '接口响应格式异常']
+  ] as const)('explains an unexpected HTTP %s response without including its body', (status, body, hint) => {
+    expect(() => parseApiPayload(status, status === 200, body)).toThrow(new RegExp(hint + '.*HTTP ' + status));
+    expect(() => parseApiPayload(status, status === 200, body)).not.toThrow(/private/);
   });
   it('network failures do not expose raw exception details', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('secret hostname')));

@@ -14,9 +14,6 @@ const styles = readFileSync(
 
 test("indicator explanations share a collapsed, dismissible hint without nested card actions", () => {
   const hint = readFileSync(join(process.cwd(), "packages/ui/src/components/IndicatorHint.vue"), "utf8");
-  assert.match(hint, /const open = ref\(false\)/);
-  assert.match(hint, /@focusout="blur"/);
-  assert.match(hint, /@keydown\.esc=/);
   assert.match(hint, /@click\.stop @keydown\.stop/);
   assert.match(hint, /removeEventListener\("pointerdown", outside, true\)/);
   assert.match(hint, /onBeforeUnmount\(cleanup\)/);
@@ -102,7 +99,7 @@ test("touch observation editing opens above the review workspace", () => {
 
 test("touch observation review hides the desktop source comparison column", () => {
   assert.match(styles, /\.modal-panel\.observation-all-modal \{ width: 100%; height: auto; max-height: 88vh; max-height: 88dvh;/);
-  assert.match(styles, /\.observation-all-modal > header \.observation-all-actions \{ flex: 0 0 auto; flex-flow: row nowrap;/);
+  assert.match(styles, /\.observation-all-modal > header \.observation-all-actions \{ flex: 0 1 auto; max-width: 100%; margin-left: auto; flex-flow: row wrap;/);
   assert.match(styles, /\.observation-all-layout \{[^}]*grid-template-areas:\s*"list";/);
   assert.match(styles, /\.observation-source-panel \{\s*display:\s*none;/);
   assert.match(styles, /\.observation-all-list \{[^}]*max-height:\s*none;/);

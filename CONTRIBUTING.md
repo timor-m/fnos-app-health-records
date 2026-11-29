@@ -9,6 +9,8 @@ npm ci
 npm run dev
 ```
 
+开发前端默认将 API 请求代理到 `127.0.0.1` 的后端端口。在 IPv4 和 IPv6 的同一端口分别运行了不同项目时，可在 `packages/ui/.env.development.local` 中设置 `DEV_API_HOST=::1`，指向监听 IPv6 回环地址的健康档案后端。
+
 ## Build
 
 ```bash
@@ -24,6 +26,7 @@ npm run release:ci
 
 ## Notes
 
+- OCR 集成测试应分别设置解释器启动时限和请求时限：非启动超时专项使用 10 秒启动预算，避免全量并发下将正常启动误判为故障；仍保留请求时限、故障类型和状态码的精确断言。
 - 请优先修改 `template.config.json`
 - 版本号以 `package.json` 为主
 - `prepare-package` 会自动同步版本到 `manifest`

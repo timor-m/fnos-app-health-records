@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {trendCardKey} from "../../../shared/trend-card";
+import ReportDetail from "../components/ReportDetail.vue";
 import {parseMeasurementSeriesKey} from "../../../shared/measurement-trend-identity";
 import {cardiacContextLabel,cardiacSites,cardiacMethod} from "../../../shared/cardiac-measurements";
 import {boneMetrics,parseBoneSeriesKey} from "../../../shared/bone-density";
@@ -21,6 +22,7 @@ import {
 import BackToTop from "../components/BackToTop.vue";
 import EmptyState from "../components/EmptyState.vue";
 import FormSelect from "../components/FormSelect.vue";
+import { healthSubtypeOptions } from "../../../shared/health-categories";
 import TrendGroupFilter from '../components/TrendGroupFilter.vue';
 import TrendGroupManager from '../components/TrendGroupManager.vue';
 import { flattenTrendGroups } from '../../../shared/trend-groups';
@@ -52,6 +54,17 @@ const route = useRoute();
 const router = useRouter();
 const query = ref("");
 const groupFilter = ref('');
+const reportTypeFilter = ref('all');
+const sourceOptions = [
+  {value:'all', label:'全部来源'},
+  ...healthSubtypeOptions.report.map(([value,label]) => ({
+    value, label: value === 'laboratory' ? '检验（化验单）' : value === 'checkup' ? '体检报告' : label
+  })),
+  {value:'imaging', label:'影像报告'},
+  {value:'prescription', label:'用药单'},
+  {value:'vaccination', label:'接种'},
+  {value:'measurement', label:'日常监测'}
+];
 const groupManagerOpen = ref(false);
 async function personalGroupChanged(key: string, removed: boolean) {
   const next=removed ? (groupFilter.value===key?'':groupFilter.value) : key;
@@ -60,7 +73,8 @@ async function personalGroupChanged(key: string, removed: boolean) {
 }
 const attentionFilter = ref<"all" | "attention" | "abnormal" | "near_boundary" | "unflagged">("all");
 const snapshots = useTrendSnapshots(() => app.selectedMemberId.value, () => ({
-  query: query.value, group: groupFilter.value, attention: attentionFilter.value
+  query: query.value, group: groupFilter.value, attention: attentionFilter.value,
+  ...(reportTypeFilter.value === 'all' ? {} : {reportType:reportTypeFilter.value})
 }));
 const {series, groups: groupTree, loading, error: loadError, filtering} = snapshots;
 let filterTimer: ReturnType<typeof setTimeout> | null = null;
@@ -100,6 +114,7 @@ const detailPopoverStyle = ref<Record<string, string>>({});
 const detailPopoverPlacement = ref<"above" | "below">("below");
 const previewReportId = ref<string | null>(null);
 const activeDetailKey = ref<string | null>(null);
+const detailMode = ref<"details" | "review">("details");
 const pinPendingKeys = ref(new Set<string>());
 // 仅管理员可见：指标问题池待治理组数，0 表示无待办或非管理员
 const adminIssueCount = ref(0);
@@ -169,9 +184,9 @@ type TrendSection = {
   order: number;
   pinned: boolean;
   count: number;
-  items: TrendSeries[];
+  items: TrendSnapshotItem[];
   abnormalCount: number;
-  subgroups: Array<{ key: string; name: string; order: number; items: TrendSeries[]; count?: number }>;
+  subgroups: Array<{ key: string; name: string; order: number; items: TrendSnapshotItem[]; count?: number }>;
 };
 
 const trendSections = computed<TrendSection[]>(() => snapshots.sections.value.map(section => {
@@ -185,7 +200,7 @@ const trendSections = computed<TrendSection[]>(() => snapshots.sections.value.ma
 }));
 
 const hasActiveFilters = computed(() =>
-  Boolean(query.value.trim()) || groupFilter.value.length > 0 || attentionFilter.value !== "all"
+  Boolean(query.value.trim()) || groupFilter.value.length > 0 || attentionFilter.value !== "all" || reportTypeFilter.value !== "all"
 );
 
 const trendCountSubtitle = computed(() => snapshots.version.value
@@ -193,6 +208,7 @@ const trendCountSubtitle = computed(() => snapshots.version.value
 
 const filterSummary = computed(() => {
   const group = selectedGroup.value ? ` · ${selectedGroup.value.name}` : '';
+  const source = reportTypeFilter.value === 'all' ? '' : ` · ${sourceOptions.find(option => option.value === reportTypeFilter.value)?.label || ''}`;
   const keyword = query.value.trim() ? ` · “${query.value.trim()}”` : "";
   const attention = attentionFilter.value === "abnormal"
     ? " · 报告已标异常"
@@ -201,7 +217,7 @@ const filterSummary = computed(() => {
       : attentionFilter.value === "attention"
         ? " · 需要关注"
         : attentionFilter.value === "unflagged" ? " · 未列入关注" : "";
-  return `共 ${snapshots.total.value} 项${group}${attention}${keyword}`;
+  return `共 ${snapshots.total.value} 项${source}${group}${attention}${keyword}`;
 });
 
 async function load(memberId: string, silent = false) {
@@ -408,6 +424,12 @@ function latestPoint(item: TrendSeries) {
   return point?.examinationConflict || point?.timeOrderAmbiguous ? null : point || null;
 }
 
+function pointReferenceDecision(point:TrendPoint){
+ const decision=point.referenceDecision;if(!decision)return null;
+ if(decision.reviewStatus==='stale')return '本次参考范围确认已失效，请重新核对';
+ if(decision.selection.status!=='selected'||!decision.rule)return '本次参考范围待确认，保留原文';
+ return `${decision.reviewStatus==='confirmed'?'本次人工确认':'本次自动匹配'} · ${decision.rule.source.origin==='manual'?'人工修订依据':'原文依据'}：${decision.rule.source.text}`;
+}
 function referenceSummary(point: TrendPoint | null, unit: string | null) {
   if (!point) return "参考范围待整理";
   return formatReferenceRange({
@@ -502,7 +524,7 @@ function boneOptions(item:TrendSeries,section:TrendSection){
  const bone=parseBoneSeriesKey(item.indicatorKey);
  return bone ? boneMetrics.map(metric=>({metric,item:section.items.find(candidate=>{const other=parseBoneSeriesKey(candidate.indicatorKey);return other?.group===bone.group && other.metric===metric.key;})})).filter(option=>option.item) : [];
 }
-function visibleCardItems(items:TrendSeries[]){
+function visibleCardItems(items:TrendSnapshotItem[]){
  const seen=new Set<string>();
  return items.flatMap(item=>{
   const key=trendCardKey(item.indicatorKey,item.unit);
@@ -675,7 +697,7 @@ function trendNodeLabel(point: TrendPoint, item: TrendSeries) {
 }
 
 const expandedRecordKeys=ref<string[]>([]);
-async function toggleRecords(item:TrendSeries) {
+async function toggleRecords(item:TrendSnapshotItem) {
   const key=seriesKey(item);
   if(expandedRecordKeys.value.includes(key)){expandedRecordKeys.value=expandedRecordKeys.value.filter(value=>value!==key);return;}
   const memberId=app.selectedMemberId.value, version=snapshots.version.value;
@@ -702,10 +724,16 @@ function closeDetails() {
   detailPopoverStyle.value = {};
 }
 
-function popoverAnchorFrame(event: MouseEvent) {
+function popoverAnchorFrame(event: MouseEvent, review = false) {
   const anchor = (event.currentTarget as HTMLElement).getBoundingClientRect();
   const mobile = window.matchMedia("(max-width: 760px)").matches;
   const horizontalMargin = mobile ? 12 : 16;
+  if (mobile && review) {
+    return {placement: 'above' as const, style: {
+      left: '12px', width: `${Math.max(0, window.innerWidth - 24)}px`,
+      top: 'auto', bottom: '82px', maxHeight: `${Math.max(96, window.innerHeight - 164)}px`
+    }};
+  }
   const topInset = mobile ? 70 : 12;
   const bottomInset = mobile ? 82 : 12;
   const gap = 8;
@@ -736,20 +764,33 @@ function popoverAnchorFrame(event: MouseEvent) {
   };
 }
 
-function toggleDetails(item: TrendSeries, event: MouseEvent) {
+function toggleDetails(item: TrendSnapshotItem, event: MouseEvent, mode: "details" | "review" = "details") {
   const key = seriesKey(item);
-  if (activeDetailKey.value === key) {
+  if (activeDetailKey.value === key && detailMode.value === mode) {
     closeDetails();
     return;
   }
 
-  const frame = popoverAnchorFrame(event);
+  const frame = popoverAnchorFrame(event, mode === "review");
   closeDetails();
   detailPopoverPlacement.value = frame.placement;
   detailPopoverStyle.value = frame.style;
+  detailMode.value = mode;
   activeDetailKey.value = key;
-  void snapshots.ensureDetails(item);
+  if (mode === "review") void snapshots.ensureDetails(item);
 }
+
+
+const excludedReviewTarget = ref<{reportId:string;observationId:string} | null>(null);
+function reviewExcludedPoint(point: TrendExcludedPoint) {
+  closeDetails();
+  if (app.selectedMember?.value?.permission !== "manager") { openReport(point.reportId); return; }
+  excludedReviewTarget.value = {reportId:point.reportId,observationId:point.observationId};
+}
+watch([snapshots.version, () => series.value, activeDetailKey, detailMode], () => {
+  const item = series.value.find(entry => seriesKey(entry) === activeDetailKey.value);
+  if (detailMode.value === "review" && item && !item.detailLoaded && !snapshots.detailPending.value.has(snapshots.keyOf(item)) && !snapshots.detailErrors.value[snapshots.keyOf(item)]) void snapshots.ensureDetails(item);
+}, {flush:'post'});
 
 
 function openReport(reportId: string) {
@@ -811,10 +852,11 @@ const { pullDistance, refreshing } = usePullRefresh(root, async () => {
 
 let resettingMember=false;
 watch(() => app.selectedMemberId.value, memberId => {
+  excludedReviewTarget.value = null;
   resettingMember=true;
   clearFilterFeedback();
   snapshots.reset();
-  groupFilter.value='';query.value='';attentionFilter.value='all';
+  groupFilter.value='';query.value='';attentionFilter.value='all';reportTypeFilter.value='all';
   previewReportId.value=null;closeSourcePage();closeDetails();expandedRecordKeys.value=[];
   void nextTick(()=>{
     resettingMember=false;
@@ -822,7 +864,7 @@ watch(() => app.selectedMemberId.value, memberId => {
   });
 }, {immediate:true});
 
-watch([query,groupFilter,attentionFilter], () => {
+watch([query,groupFilter,attentionFilter,reportTypeFilter], () => {
   if(resettingMember)return;
   expandedRecordKeys.value=[];
   closeDetails();
@@ -866,7 +908,7 @@ function nextRouteUsesTopbarSearch() {
   return route.path === "/records" || route.path === "/trends" || route.path.startsWith("/trends/");
 }
 
-type ViewportValue = {kind:'chart';item:TrendSeries} | {kind:'more'|'next';key:string};
+type ViewportValue = {kind:'chart';item:TrendSnapshotItem} | {kind:'more'|'next';key:string};
 const viewportNodes = new Map<HTMLElement,{value:ViewportValue;visible:boolean}>();
 let viewportObserver: IntersectionObserver | null = null;
 let viewportActive = true;
@@ -956,6 +998,7 @@ onActivated(() => {
   activateTopbarSearch();
 });
 onDeactivated(() => {
+  excludedReviewTarget.value = null;
   clearFilterFeedback();
   viewportActive=false;viewportObserver?.disconnect();
   if (!nextRouteUsesTopbarSearch()) app.clearTopbarSearch("trends");
@@ -975,28 +1018,29 @@ onDeactivated(() => {
       {{ loadError }}<button class="error-retry" type="button" @click="retryLoad">重试</button>
     </p>
     <p v-else-if="!snapshots.version.value" class="mini-loading trend-building" role="status">{{ snapshots.status.value === 'retrying' ? '趋势准备暂未完成，正在重试…' : '正在准备趋势数据…' }}<button class="soft-action-button" type="button" @click="retryLoad">刷新状态</button></p>
-    <EmptyState v-else-if="!snapshots.total.value && !hasActiveFilters" title="暂无可比较指标" description="AI 整理出结构化数值后，这里会展示单次基线值和多次趋势。"><button class="soft-action-button" @click="groupManagerOpen=true">管理我的分组</button></EmptyState>
+    <EmptyState v-else-if="!snapshots.total.value && !hasActiveFilters && !loadError" title="暂无可比较指标" description="AI 整理出结构化数值后，这里会展示单次基线值和多次趋势。"><button class="soft-action-button" @click="groupManagerOpen=true">管理我的分组</button></EmptyState>
     <template v-else>
       <div class="trend-filter-row">
         <label class="search-field trend-search-field page-search-field">
           <Search :size="18" />
           <input v-model="query" placeholder="搜索指标名" />
         </label>
+        <FormSelect v-model="reportTypeFilter" class="trend-source-select records-filter-select" :options="sourceOptions" aria-label="报告来源" />
         <TrendGroupFilter v-model="groupFilter" :groups="groupTree" class="trend-group-select" @manage="groupManagerOpen=true" />
         <FormSelect v-model="attentionFilter" class="trend-status-select records-filter-select" :options="attentionOptions" aria-label="指标状态" />
       </div>
       <p v-if="loadError" class="inline-panel-error">{{ loadError }}<button class="error-retry" type="button" @click="retryLoad">重试</button></p>
       <p v-if="!filtering && snapshots.status.value !== 'ready'" class="trend-filter-summary" role="status">{{ snapshots.status.value === 'retrying' ? '趋势更新暂未完成，正在重试，当前结果仍可查看。' : '趋势更新中，当前展示上一次完整结果。' }}</p>
-      <p v-if="hasActiveFilters" class="trend-filter-summary">{{ filterSummary }}</p>
+      <p v-if="hasActiveFilters && !loadError" class="trend-filter-summary">{{ filterSummary }}</p>
       <RouterLink v-if="adminIssueCount > 0" class="trend-admin-issue-entry" to="/me/maintenance/indicator-issues">
         <CircleAlert :size="16" />
         <span>{{ adminIssueCount }} 组指标可核对或补充标准化</span>
         <ChevronRight :size="16" />
       </RouterLink>
       <EmptyState
-        v-if="!snapshots.total.value"
+        v-if="!snapshots.total.value && !loadError"
         title="没有符合条件的指标"
-        description="换个指标名、体检分组或指标状态试试，也可以等待更多报告完成整理。"
+        description="可以调整报告来源、指标分组、状态或搜索词。"
       />
       <div v-else class="trend-sections">
         <section v-for="section in trendSections" :key="section.key" class="trend-section" :data-trend-anchor="section.key">
@@ -1023,7 +1067,7 @@ onDeactivated(() => {
                 <article
                   v-for="item in cluster.items"
                   :id="cardDomId(item)"
-                  :key="`${item.indicatorKey}-${item.unit}`"
+                  :key="snapshots.keyOf(item)"
                   class="trend-card"
                   :data-trend-anchor="snapshots.keyOf(item)"
                   :class="item.attentionLevel ? ['attention', item.attentionLevel] : item.attentionConflict ? ['attention-conflict'] : []"
@@ -1091,31 +1135,37 @@ onDeactivated(() => {
                 <button
                   class="trend-detail-toggle"
                   type="button"
-                  :aria-expanded="detailsOpen(item)"
+                  :aria-expanded="detailsOpen(item) && detailMode === 'details'"
                   @click="toggleDetails(item, $event)"
                 >
                   整理详情
-                  <template v-if="(item as TrendSnapshotItem).excludedPointCount"> · {{ (item as TrendSnapshotItem).excludedPointCount }}</template>
                 </button>
+                <button v-if="item.excludedPointCount" class="trend-review-toggle" type="button"
+                  :aria-expanded="detailsOpen(item) && detailMode === 'review'" @click="toggleDetails(item, $event, 'review')"
+                >{{ item.excludedPointCount }} 条未纳入</button>
                 <Teleport to="body">
                   <div v-if="detailsOpen(item)" class="trend-detail-popover-backdrop" @click="closeDetails"></div>
                   <section
                     v-if="detailsOpen(item)"
                     class="trend-normalization-popover"
-                    :class="`placement-${detailPopoverPlacement}`"
+                    :class="[`placement-${detailPopoverPlacement}`, {'trend-review-popover': detailMode === 'review'}]"
                     :style="detailPopoverStyle"
                     role="dialog"
-                    aria-label="指标整理详情"
+                    :aria-label="detailMode === 'review' ? '未纳入记录' : '指标整理详情'"
                     @click.stop
                   >
                     <header class="trend-normalization-popover-header">
-                      <strong>整理详情</strong>
-                      <button type="button" title="关闭" aria-label="关闭整理详情" @click="closeDetails">
+                      <strong>{{ detailMode === 'review' ? '未纳入记录' : '整理详情' }}</strong>
+                      <button type="button" title="关闭" :aria-label="detailMode === 'review' ? '关闭未纳入记录' : '关闭整理详情'" @click="closeDetails">
                         <X :size="17" />
                       </button>
                     </header>
-                    <p v-if="snapshots.detailPending.value.has(snapshots.keyOf(item))" class="mini-loading" role="status">正在读取整理详情…</p>
+                    <template v-if="detailMode === 'review'">
+                    <p class="trend-review-target">当前指标：{{ item.name }}</p>
+                    <p v-if="snapshots.detailPending.value.has(snapshots.keyOf(item))" class="mini-loading" role="status">正在读取未纳入记录…</p>
                     <p v-if="snapshots.detailErrors.value[snapshots.keyOf(item)]" class="inline-panel-error">{{ snapshots.detailErrors.value[snapshots.keyOf(item)] }}<button type="button" @click="snapshots.ensureDetails(item)">重试</button></p>
+                    </template>
+                    <template v-if="detailMode === 'details'">
                     <div>
                       <span>指标说明</span>
                       <p>{{ item.explanation || "暂未形成可靠说明，可查看原报告或等待指标字典更新。" }}</p>
@@ -1152,23 +1202,25 @@ onDeactivated(() => {
                       <span>已纳入名称</span>
                       <p>{{ item.sourceNames.length ? item.sourceNames.join("、") : "暂无" }}</p>
                     </div>
-                    <div v-if="item.excludedPoints.length">
-                      <span>相似但未纳入</span>
+                    </template>
+                    <div v-if="detailMode === 'review' && item.excludedPoints.length" class="trend-review-list">
                       <article v-for="point in item.excludedPoints" :key="point.observationId" class="trend-excluded-point">
                         <div>
                           <strong>{{ point.itemName }} · {{ excludedPointText(point) }}</strong>
-                          <small>{{ formatDate(point.reportIssuedAt) }} · {{ point.hospitalName || "医院待整理" }} · {{ point.reason }}</small>
+                          <small>{{ formatDate(point.reportIssuedAt) }}<template v-if="point.hospitalName"> · {{ point.hospitalName }}</template></small>
+                          <p class="trend-review-reason">{{ point.reason }}</p>
                         </div>
                         <button v-if="point.sourcePage" type="button" @click="openSourcePage(point, item)">原图</button>
-                        <button type="button" @click="openReport(point.reportId)">报告</button>
+                        <button type="button" @click="reviewExcludedPoint(point)">查看指标</button>
                       </article>
                     </div>
+                    <p v-if="detailMode === 'review' && item.detailLoaded && !item.excludedPoints.length" role="status">当前没有未纳入记录</p>
                   </section>
                 </Teleport>
               </div>
             </div>
             <div class="trend-chart-scroll" v-trend-viewport="{kind:'chart',item}" @focusin="snapshots.setChartVisible(item,true)" @focusout="refreshChartVisibility($event)">
-              <div v-if="snapshots.visibleCharts.value.has(snapshots.keyOf(item)) && (item as TrendSnapshotItem).chartLoaded" class="trend-chart-canvas" :style="{ minWidth: trendChartMinWidth(item) }">
+              <div v-if="snapshots.visibleCharts.value.has(snapshots.keyOf(item)) && item.chartLoaded" class="trend-chart-canvas" :style="{ minWidth: trendChartMinWidth(item) }">
                 <svg class="trend-sparkline" viewBox="0 0 100 96" preserveAspectRatio="none" aria-hidden="true">
                   <line x1="4" y1="64" x2="96" y2="64" />
                   <template v-if="item.kind !== 'institution' || item.comparable">
@@ -1215,6 +1267,7 @@ onDeactivated(() => {
                 <small v-if="point.examinationConflict" role="status">同次检查存在不同结果，已全部保留，请核对原件。</small>
                 <details v-if="(point.duplicateSources?.length || 0)>1"><summary>{{ point.duplicateSources!.length }} 处相同结果，趋势计一次</summary><div v-for="source in point.duplicateSources" :key="source.observationId"><button type="button" class="soft-action-button" @click="openReport(source.reportId)">{{ source.reportTitle }}<template v-if="source.pageNumber"> · 第 {{ source.pageNumber }} 页</template></button></div></details>
                 <small v-if="hasReferenceInfo(point)">{{ referenceSummary(point, item.unit) }}</small>
+                <small v-if="pointReferenceDecision(point)">{{ pointReferenceDecision(point) }}</small>
                 <small v-if="pointInterpretationLine(point)" class="trend-point-interpretation">{{ pointInterpretationLine(point) }}</small>
                 <small v-if="point.trendOutlier" class="trend-point-outlier">{{ point.trendOutlierReason }}</small>
                 <small v-if="trendPointProcessingHint(point)" class="trend-point-lifecycle">{{ trendPointProcessingHint(point) }}</small>
@@ -1236,6 +1289,7 @@ onDeactivated(() => {
         </section>
       </div>
     </template>
+    <ReportDetail v-if="excludedReviewTarget" :report-id="excludedReviewTarget.reportId" :review-observation-id="excludedReviewTarget.observationId" :expected-member-id="app.selectedMemberId.value || undefined" variant="floating" @close="excludedReviewTarget = null" @updated="reloadTrends" />
     <ReportDetailModal :open="Boolean(previewReportId)" :report-id="previewReportId" @close="previewReportId = null" @updated="reloadTrends" />
     <ImageViewer
       v-if="sourcePreview"

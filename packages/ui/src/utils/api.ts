@@ -34,8 +34,13 @@ export function parseApiPayload<T>(status: number, okFlag: boolean, text: string
     payload = JSON.parse(text) as ApiResponse<T>;
     if (!payload || typeof payload !== "object") throw new Error();
   } catch {
-    /* 网关/代理异常时可能返回 HTML 错误页，JSON 解析失败的原始报错对用户无意义 */
-    throw new ApiRequestError("服务器返回了无法识别的数据，请稍后重试", { status });
+    let message = "接口响应格式异常，请将此提示反馈给管理员";
+    if (status === 404) message = "找不到接口，请检查应用入口和代理地址";
+    else if (status === 401 || status === 403) message = "访问受限，请重新登录或检查访问权限";
+    else if ([502, 503, 504].includes(status)) message = "应用服务暂时不可用，请稍后重试或检查服务状态";
+    else if (!text.trim()) message = "接口返回了空响应，请将此提示反馈给管理员";
+    else if (/^\s*(?:<!doctype\s+html\b|<html\b)/i.test(text)) message = "接口返回了网页，请从应用入口重新打开；若仍有问题，请检查代理配置";
+    throw new ApiRequestError(`${message}（HTTP ${status}）`, { status });
   }
   if (!okFlag || !payload.ok) {
     /* 服务端错误体为 { error: true, status, statusText, message }（h3 v2），兼容旧版 statusMessage 与 fail() 的 error.message */

@@ -1,11 +1,10 @@
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef } from 'vue';
 import { ApiRequestError, request } from '../utils/api';
-import type { TrendPoint, TrendExcludedPoint, TrendSeries } from '../types/api';
+import type { TrendPoint, TrendExcludedPoint } from '../types/api';
 import type { TrendSnapshotItem, TrendSnapshotOverview, TrendSnapshotPage, TrendSnapshotSection, TrendSnapshotStatus, TrendSectionPage } from '../types/trend-snapshot';
 import type { TrendGroupNode } from '../../../shared/trend-groups';
 
-type Filters = {query:string;group:string;attention:string};
-const identity = (item: Pick<TrendSeries,'indicatorKey'|'unit'>) => JSON.stringify([item.indicatorKey,item.unit || '']);
+type Filters = {query:string;group:string;attention:string;reportType?:string};
 const emptyPage = (): TrendSectionPage => ({keys:[],cursor:null,started:false,loading:false,error:''});
 
 /** Owns one member/query/version at a time. Rendering and existing UI remain in the page. */
@@ -35,12 +34,13 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
   const detailRequests = new Map<string,Promise<void>>();
   let generation = 0, active = true, disposed = false;
   let appliedMember: string|null = null, appliedQuery = '';
+  let appliedReportType: string|undefined;
   let poll: ReturnType<typeof setTimeout>|null = null;
   let chartTimer: ReturnType<typeof setTimeout>|null = null;
   let chartRun: number|null = null, refreshing = false;
   let resumeWanted = false;
 
-  const keyOf = (item: Pick<TrendSeries,'indicatorKey'|'unit'>) => identity(item);
+  const keyOf = (item: Pick<TrendSnapshotItem, 'snapshotKey'>) => item.snapshotKey;
   const itemFor = (key:string) => series.value.find(item => keyOf(item)===key);
   const context = () => ({memberId:member(),version:version.value,generation});
   const current = (value: ReturnType<typeof context>) => active && !disposed && member()===value.memberId
@@ -94,7 +94,7 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
   }
   function reset() {
     cancel();series.value=[];groups.value=[];sections.value=[];pages.value={};opened.value=new Set();manuallyClosed.clear();
-    version.value=null;appliedMember=null;appliedQuery='';total.value=0;pointCount.value=0;pinnedCount.value=0;pinnedAbnormalCount.value=0;
+    version.value=null;appliedMember=null;appliedQuery='';appliedReportType=undefined;total.value=0;pointCount.value=0;pinnedCount.value=0;pinnedAbnormalCount.value=0;
     visibleCharts.value=new Set();chartErrors.value={};detailErrors.value={};error.value='';loading.value=true;
   }
   function clearDenied(cause:unknown) {
@@ -140,6 +140,7 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
 
   async function load(memberId:string, silent=false) {
     if (!active || disposed || member()!==memberId) return;
+    const reportType=filters().reportType;
     const signature=queryKey(), sameQuery=appliedMember===memberId && appliedQuery===signature;
     const previousPages=sameQuery ? new Map(Object.entries(pages.value).map(([key,page])=>[key,page.keys.length])) : new Map<string,number>();
     const previousOpen=sameQuery ? new Set(opened.value) : new Set<string>();
@@ -204,7 +205,7 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
       series.value=response.version?[...preparedItems.values()]:[];
       pages.value=response.version?preparedPages:{};opened.value=nextOpen;
       chartErrors.value={};detailErrors.value={};
-      appliedMember=memberId;appliedQuery=signature;
+      appliedMember=memberId;appliedQuery=signature;appliedReportType=reportType;
       visibleCharts.value=new Set([...previousVisible].filter(key=>Boolean(itemFor(key))));
       await nextTick();
       for(const key of visibleCharts.value)queueChart(key);
@@ -212,6 +213,12 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
     } catch(cause) {
       if (active && generation===sequence && member()===memberId) {
         if(clearDenied(cause))throw cause;
+        // A different source can have different values for the same indicator.
+        // Don't display its previous chart or totals under the new source label.
+        if(appliedMember===memberId && appliedReportType!==reportType) {
+          series.value=[];sections.value=[];pages.value={};opened.value=new Set();
+          total.value=0;pointCount.value=0;pinnedCount.value=0;pinnedAbnormalCount.value=0;
+        }
         schedulePoll();
         error.value=cause instanceof Error?cause.message:'趋势加载失败';
         throw cause;
@@ -264,7 +271,7 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
     queuedCharts.add(key);
     if(chartRun===null && !chartTimer)chartTimer=setTimeout(()=>{chartTimer=null;void flushCharts();},30);
   }
-  function setChartVisible(item:TrendSeries, visible:boolean) {
+  function setChartVisible(item:TrendSnapshotItem, visible:boolean) {
     const key=keyOf(item),next=new Set(visibleCharts.value);
     if(visible){next.add(key);queueChart(key);}else next.delete(key);
     if(visibleCharts.value.has(key)!==visible)visibleCharts.value=next;
@@ -296,7 +303,7 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
       if(active && queuedCharts.size && chartRun===null && !chartTimer)chartTimer=setTimeout(()=>{chartTimer=null;void flushCharts();},0);
     }
   }
-  function ensureChart(item:TrendSeries) {
+  function ensureChart(item:TrendSnapshotItem) {
     const key=keyOf(item),target=context();
     if(!current(target) || !target.version || !itemFor(key) || itemFor(key)?.chartLoaded)return Promise.resolve();
     const existing=chartWaiters.get(key);if(existing)return existing.promise;
@@ -306,7 +313,7 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
     delete chartErrors.value[key];queueChart(key);
     return promise;
   }
-  function ensureDetails(item:TrendSeries) {
+  function ensureDetails(item:TrendSnapshotItem) {
     const key=keyOf(item),target=context();
     if(itemFor(key)?.detailLoaded || !target.memberId || !target.version)return Promise.resolve();
     const pending=detailRequests.get(key);if(pending)return pending;
@@ -346,7 +353,7 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
     visibleCharts,chartErrors,detailErrors,chartPending,detailPending,keyOf,itemFor,reset,cancel,load,loadSection,toggleSection,prefetchNext,
     setChartVisible,ensureChart,ensureDetails,
     sectionItems:(key:string)=>(pages.value[key]?.keys || []).map(itemFor).filter((item):item is TrendSnapshotItem=>Boolean(item)),
-    retryChart:(item:TrendSeries)=>{delete chartErrors.value[keyOf(item)];setChartVisible(item,true);},
+    retryChart:(item:TrendSnapshotItem)=>{delete chartErrors.value[keyOf(item)];setChartVisible(item,true);},
     invalidate:()=>{cancel();filtering.value=true;}
   };
 }

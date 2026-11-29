@@ -147,7 +147,8 @@ test("recycles OCR workers at memory and request high-water marks without losing
   process.env.STORAGE_DIR = directory;
   process.env.LOG_DIR = join(directory, "logs");
   process.env.OCR_WORKER_TIMEOUT_MS = "2000";
-  process.env.OCR_WORKER_STARTUP_TIMEOUT_MS = "1000";
+  // Interpreter startup is separate from the request and recycling behavior under test.
+  process.env.OCR_WORKER_STARTUP_TIMEOUT_MS = "10000";
   try {
     const fakeModules = join(directory, "python-modules");
     const pilDirectory = join(fakeModules, "PIL");

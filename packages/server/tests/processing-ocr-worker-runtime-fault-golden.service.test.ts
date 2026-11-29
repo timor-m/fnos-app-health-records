@@ -81,7 +81,8 @@ test("recovers OCR worker startup, protocol, noise, and in-flight crash faults d
   process.env.STORAGE_DIR = directory;
   process.env.LOG_DIR = join(directory, "logs");
   process.env.OCR_WORKER_TIMEOUT_MS = "1000";
-  process.env.OCR_WORKER_STARTUP_TIMEOUT_MS = "500";
+  // Allow interpreter startup under the full suite; fault cases still assert their specific failures.
+  process.env.OCR_WORKER_STARTUP_TIMEOUT_MS = "10000";
   try {
     const startupCountPath = join(directory, "startup-count");
     const startupScript = join(directory, "startup-exit-worker.mjs");

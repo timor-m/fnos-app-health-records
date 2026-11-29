@@ -13,6 +13,7 @@ export function normalizeOcrTableHeader(text: string): string {
     reference:'参考范围',referencerange:'参考范围',referenceinterval:'参考范围',
     flag:'标志','提示':'标志',method:'方法',code:'代码',no:'序号','no.':'序号','序':'序号',
     '项目名称test':'项目名称','结果result':'结果','单位unit':'单位',
+    '参考值/区间':'参考区间','检验方法':'方法',
     '结杲':'结果','结呆':'结果','参考范国':'参考范围',
   };
   const embedded = text.match(/^(.*?)[（(]([^()（）]+)[）)]$/);

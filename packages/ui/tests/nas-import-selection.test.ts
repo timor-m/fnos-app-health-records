@@ -176,6 +176,30 @@ async function saveBrowserFile(name='synthetic.pdf') {
   Object.defineProperty(picker.element,'files',{value:[new File([new Uint8Array([1,2])],name,{type:'application/pdf'})],configurable:true});
   await picker.trigger('change');await wrapper.get('.upload-submit button').trigger('click');await flushPromises();
 }
+it('retries a single browser upload with the original file, member and request key', async () => {
+  await open();
+  await view().get('.local-file-modal header button').trigger('click');
+  mocks.requestUpload.mockRejectedValueOnce(new Error('连接中断'));
+  await saveBrowserFile();
+  expect(wrapper.get('.upload-error').text()).toContain('连接中断');
+  expect(wrapper.get('.upload-page-item').text()).toContain('synthetic.pdf');
+  expect(wrapper.findComponent(UploadArchivePanel).exists()).toBe(false);
+
+  await wrapper.get('.upload-submit button').trigger('click');
+  await flushPromises();
+  expect(mocks.requestUpload).toHaveBeenCalledTimes(2);
+  const [[firstPath, first], [retryPath, retry]] = mocks.requestUpload.mock.calls;
+  expect([firstPath, retryPath]).toEqual(['uploads', 'uploads']);
+  expect(first.get('requestKey')).toMatch(/\S/);
+  expect(retry.get('requestKey')).toBe(first.get('requestKey'));
+  expect(retry.get('memberId')).toBe('synthetic-member');
+  const files = retry.getAll('files') as File[];
+  expect(files.map(file => file.name)).toEqual(['synthetic.pdf']);
+  expect(new Uint8Array(await files[0].arrayBuffer())).toEqual(new Uint8Array([1, 2]));
+  expect(wrapper.find('.upload-error').exists()).toBe(false);
+  expect(wrapper.getComponent(UploadArchivePanel).props('reportIds')).toEqual(['direct-report']);
+});
+
 it('keeps a fresh upload page free of historical archive panels, including old review links',async()=>{
  await open();expect(wrapper.findComponent(UploadArchivePanel).exists()).toBe(false);
  await router.replace('/upload?review=1');await flushPromises();expect(wrapper.findComponent(UploadArchivePanel).exists()).toBe(false);expect(mocks.request.mock.calls.some(([path])=>String(path).startsWith('uploads/workflow'))).toBe(false);

@@ -66,7 +66,8 @@ test('a read-only worker publishes the same complete results without a user or s
   const sourceBefore = db.prepare('SELECT * FROM reports').all();
   const result = await computeTrendSnapshotInWorker(job);
   assert.deepEqual(db.prepare('SELECT * FROM reports').all(), sourceBefore);
-  assert.equal(result.records.length, expected.length);
+  assert.equal(result.records.filter(row => JSON.parse(row.key).length === 2).length, expected.length);
+  assert.equal(result.records.filter(row => JSON.parse(row.key)[2] === 'laboratory').length, expected.length);
   for (const item of expected) {
     const record = result.records.find(row => row.key === trendSeriesKey(item.indicatorKey, item.unit))!;
     assert.ok(record);
@@ -76,7 +77,7 @@ test('a read-only worker publishes the same complete results without a user or s
   assert.equal(publishTrendSnapshot(job, result, db), true);
   assert.equal(Number(state(db).invalidated), 0);
   assert.equal(claimTrendSnapshotJob(db), null);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM trend_snapshot_entries').get()!.n, 2);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM trend_snapshot_entries WHERE json_array_length(series_key)=2').get()!.n, 2);
 }));
 
 test('incremental publication removes obsolete keys and keeps unaffected series immutable', () => fixture(async db => {
@@ -92,7 +93,8 @@ test('incremental publication removes obsolete keys and keeps unaffected series 
   const update = claimTrendSnapshotJob(db)!;
   assert.equal(update.full, false);
   const incremental = await computeTrendSnapshotInWorker(update);
-  assert.equal(incremental.records.length, 1, 'only the affected indicator is re-analysed');
+  assert.equal(new Set(incremental.records.map(row => row.indicatorKey)).size, 1, 'only the affected indicator is re-analysed');
+  assert.deepEqual(incremental.records.map(row => JSON.parse(row.key)[2]), [undefined, 'laboratory']);
   assert.equal(publishTrendSnapshot(update, incremental, db), true);
   const rebuilt = listTrendSeries(owner, 'member');
   for (const item of rebuilt) {
@@ -196,7 +198,8 @@ test('production workers run from fnOS and Docker layouts outside the developmen
       if(layout.destination)process.env.TRIM_APPDEST=app;else delete process.env.TRIM_APPDEST;
       process.chdir(app);
       const result=await computeTrendSnapshotInWorker(job);
-      assert.equal(result.records.length,2,layout.name);
+      assert.equal(result.records.filter(row => JSON.parse(row.key).length === 2).length, 2, layout.name);
+      assert.equal(result.records.filter(row => JSON.parse(row.key)[2] === 'laboratory').length, 2, layout.name);
       if(published)assert.deepEqual(result,published,'deployment layout must not alter computed histories');
       published=result;
     }
@@ -395,4 +398,65 @@ test('personal group edits filter published data immediately without rebuilding 
   assert.equal(queryTrendSnapshotSeries(owner,'member',{group:group.key}).total,0);
   assert.equal(queryTrendSnapshotSeries(owner,'member').total,2);
   assert.deepEqual({...state(db)},before);assert.equal(JSON.stringify(db.prepare('SELECT * FROM observations').all()),sources);
+}));
+
+
+test('source filters recompute each history before pagination and remove stale types after reclassification', () => fixture(async db => {
+  db.exec(`INSERT INTO reports(id,member_id,created_by,report_type,title,status,report_issued_at)
+      VALUES('check','member','owner','checkup','Synthetic','ready','2026-03-01');
+    INSERT INTO observations(id,report_id,section_name,item_name,normalized_name,result_text,numeric_value,unit)
+      VALUES('check-hb','check','血常规','血红蛋白','血红蛋白','160',160,'g/L');
+    INSERT INTO measurement_sessions(id,member_id,recorded_at,channel)
+      VALUES('session','member','2026-02-01','manual');
+    INSERT INTO measurement_observations(id,session_id,member_id,canonical_key,display_name,result_text,numeric_value,unit,canonical_value,canonical_unit)
+      VALUES('manual','session','member','synthetic_measurement','合成测量','8',8,'U/L',8,'U/L');`);
+  normalizeReportObservations('check');
+  const publish = async () => {
+    const job = claimTrendSnapshotJob(db)!;
+    assert.ok(publishTrendSnapshot(job, await computeTrendSnapshotInWorker(job), db));
+    return job;
+  };
+  await publish();
+  const labs = queryTrendSnapshotSeries(owner, 'member', {reportType:'laboratory'});
+  const check = queryTrendSnapshotSeries(owner, 'member', {reportType:'checkup'});
+  const all = queryTrendSnapshotSeries(owner, 'member');
+  assert.equal(all.total, 3);
+  assert.equal(all.pointCount, 4);
+  assert.equal(queryTrendSnapshotSeries(owner, 'member', {reportType:'measurement'}).pointCount, 1);
+  assert.equal(labs.total, 2); assert.equal(labs.pointCount, 2);
+  assert.equal(check.total, 1); assert.equal(check.pointCount, 1);
+  const hb = labs.items.find(item => item.name === '血红蛋白')!;
+  assert.equal(hb.latestValue, 130); assert.equal(hb.previousValue, null); assert.equal(hb.delta, null);
+  assert.equal(check.items[0].latestValue, 160); assert.equal(check.items[0].previousValue, null);
+  const mixed = all.items.find(item => item.name === '血红蛋白')!;
+  assert.equal(mixed.latestValue, 160); assert.equal(mixed.previousValue, 130);
+  const chart = readTrendSnapshotParts(owner,'member',labs.version!,[hb.snapshotKey],'chart').items[0].data;
+  assert.deepEqual(chart.map((point:{reportId:string}) => point.reportId), ['report']);
+  const cursor = queryTrendSnapshotSeries(owner, 'member', {reportType:'laboratory',limit:1}).nextCursor!;
+  assert.throws(() => queryTrendSnapshotSeries(owner,'member',{cursor, reportType:'checkup'}));
+  assert.equal(readLegacyTrendSnapshot(owner,'member','laboratory').series.length, 2);
+  db.exec("UPDATE reports SET report_type='laboratory' WHERE id='check'");
+  assert.equal((await publish()).full, false);
+  assert.equal(queryTrendSnapshotSeries(owner,'member',{reportType:'checkup'}).pointCount, 0);
+  assert.equal(queryTrendSnapshotSeries(owner,'member',{reportType:'laboratory'}).pointCount, 3);
+  assert.equal(queryTrendSnapshotSeries(owner,'member',{reportType:'measurement'}).pointCount, 1);
+  assert.equal(queryTrendSnapshotSeries(owner,'member').pointCount, 4);
+}));
+
+test('each report type retains its original when the all-sources trend folds matching originals', () => fixture(async db => {
+  db.exec(`INSERT INTO reports(id,member_id,created_by,report_type,title,status,report_issued_at)
+      VALUES('check','member','owner','checkup','Synthetic','ready','2026-01-01');
+    INSERT INTO observations(id,report_id,section_name,item_name,normalized_name,result_text,numeric_value,unit)
+      VALUES('check-hb','check','血常规','血红蛋白','血红蛋白','130',130,'g/L');
+    INSERT INTO report_pages(id,report_id,page_number,original_name,storage_path,mime_type,file_size,sha256)
+      VALUES('lab-page','report',1,'synthetic.png','synthetic','image/png',128,'same'),
+            ('check-page','check',1,'synthetic.png','synthetic','image/png',128,'same');`);
+  normalizeReportObservations('check');
+  const job = claimTrendSnapshotJob(db)!;
+  assert.ok(publishTrendSnapshot(job, await computeTrendSnapshotInWorker(job), db));
+  for (const [reportType, expected] of [[undefined, ['check','report']], ['laboratory',['report']], ['checkup',['check']]] as const) {
+    const hb = readLegacyTrendSnapshot(owner, 'member', reportType).series.find(item => item.name === '血红蛋白')!;
+    assert.equal(hb.pointCount, 1);
+    assert.deepEqual(hb.points[0].duplicateSources?.map(source => source.reportId).sort(), expected);
+  }
 }));

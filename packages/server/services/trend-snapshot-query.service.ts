@@ -1,3 +1,4 @@
+import {reportTypes} from '../../shared/health-categories';
 import {trendCardKey} from '../../shared/trend-card';
 import { createHash } from 'node:crypto';
 import { createError } from 'h3';
@@ -9,6 +10,7 @@ import { flattenTrendGroups, resolveTrendGroupKeys, type TrendGroupNode } from '
 import type { ComputedTrendSeries } from './trend-snapshot-types';
 
 export type TrendSnapshotFilters = {
+  reportType?: string;
   query?: string;
   group?: string;
   section?: string;
@@ -18,6 +20,15 @@ export type TrendSnapshotFilters = {
   limit?: number;
   version?: number;
 };
+const sourceTypes = new Set<string>([...reportTypes, 'measurement']);
+function trendReportType(value: unknown): string | undefined {
+  if (value === undefined || value === 'all') return undefined;
+  if (typeof value !== 'string' || !sourceTypes.has(value)) {
+    throw createError({statusCode:400,statusMessage:'趋势报告类型无效'});
+  }
+  return value;
+}
+const typePredicate = "json_extract(e.series_key, '$[2]') IS ?";
 type MemberState = {desired: number;active: number;invalidated: number;error: string|null};
 type Available = {indicatorKey: string;name: string;searchText: string;key:string;unit:string|null};
 const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase('zh-CN').replace(/\s+/g, '');
@@ -55,6 +66,7 @@ function context(user: RequestUser, memberId: string, version?: number) {
 
 export function queryTrendSnapshotSeries(user: RequestUser, memberId: string, filters: TrendSnapshotFilters = {}) {
   const {db,state,available,revision,status} = context(user, memberId, filters.version);
+  const reportType = trendReportType(filters.reportType) ?? null;
   const limit = filters.limit ?? 12;
   if ((filters.query !== undefined && typeof filters.query !== 'string')
     || (filters.group !== undefined && (typeof filters.group !== 'string' || filters.group.length > 180))
@@ -69,13 +81,13 @@ export function queryTrendSnapshotSeries(user: RequestUser, memberId: string, fi
   if (!available) return {version:revision,status,groups:[],sections:[],items:[],total:0,pointCount:0,pinnedCount:0,nextCursor:null,hasMore:false,
     desiredRevision:state?.desired || 0};
   const availableIndicators = db.prepare(`SELECT s.indicator_key AS indicatorKey,s.name,s.search_text AS searchText,s.series_key AS key,s.unit_key AS unit
-    ${source} WHERE e.member_id=? AND e.revision=? ORDER BY e.sort_order`).all(memberId, revision!) as Available[];
+    ${source} WHERE e.member_id=? AND e.revision=? AND ${typePredicate} ORDER BY e.sort_order`).all(memberId, revision!, reportType) as Available[];
   const tree = buildTrendGroupTree(availableIndicators.map(item => ({...item,searchAliases:[item.searchText]})), user.id, db, false);
   const keyword = normalize(filters.query || '');
   const matchingGroupKeys = new Set(keyword ? flattenTrendGroups(tree).filter(group => normalize(group.name).includes(keyword)).flatMap(group => group.indicatorKeys) : []);
   const groupKeys = filters.group ? [...resolveTrendGroupKeys(tree, [filters.group])] : null;
   const pins = db.prepare('SELECT indicator_key,unit_key FROM user_trend_pins WHERE member_id=? AND user_id=? ORDER BY indicator_key,unit_key').all(memberId,user.id);
-  const signature = digest({pagination:"measurement-cards-v2",memberId,version:revision,keyword,groupKeys,attention:filters.attention || 'all',
+  const signature = digest({pagination:"measurement-cards-v2",memberId,reportType,version:revision,keyword,groupKeys,attention:filters.attention || 'all',
     matchingGroupKeys:[...matchingGroupKeys],section:filters.section || '',pin:filters.pin || 'all',pins,userId:user.id});
   let offset = 0;
   if (filters.cursor) {
@@ -88,8 +100,8 @@ export function queryTrendSnapshotSeries(user: RequestUser, memberId: string, fi
     offset = cursor.offset!;
   }
   const pinned = pinnedSql;
-  const where = ['e.member_id=?','e.revision=?'];
-  const values: Array<string|number> = [memberId,revision!];
+  const where = ['e.member_id=?','e.revision=?',typePredicate];
+  const values: Array<string|number|null> = [memberId,revision!,reportType];
   if (keyword) {
     where.push('(instr(s.search_text,?)>0 OR s.indicator_key IN (SELECT value FROM json_each(?)))');
     values.push(keyword,JSON.stringify([...matchingGroupKeys]));
@@ -184,13 +196,14 @@ export function readTrendSnapshotParts(user: RequestUser, memberId: string, vers
 
 // Compatibility for callers that still need the complete legacy response.
 // The page uses the split endpoints; even this path never computes source data.
-export function readLegacyTrendSnapshot(user: RequestUser, memberId: string) {
+export function readLegacyTrendSnapshot(user: RequestUser, memberId: string, requestedType?: unknown) {
   const {db,revision,available} = context(user,memberId);
+  const reportType = trendReportType(requestedType) ?? null;
   if (!available) throw createError({statusCode:503,statusMessage:'趋势数据正在整理，请稍后重试',data:{code:'TREND_SNAPSHOT_BUILDING'}});
   const rows = db.prepare(`SELECT s.summary_json AS summary,s.chart_json AS chart,s.detail_json AS detail,
     ${pinnedSql} AS pinned
-    ${source} WHERE e.member_id=? AND e.revision=? ORDER BY pinned DESC,e.sort_order`)
-    .all(user.id,memberId,revision!) as Array<{summary:string;chart:string;detail:string;pinned:number}>;
+    ${source} WHERE e.member_id=? AND e.revision=? AND ${typePredicate} ORDER BY pinned DESC,e.sort_order`)
+    .all(user.id,memberId,revision!,reportType) as Array<{summary:string;chart:string;detail:string;pinned:number}>;
   const series = rows.map(row => {
     const {excludedPointCount, ...summary} = JSON.parse(row.summary);
     return {...summary,points:JSON.parse(row.chart),...JSON.parse(row.detail),pinned:Boolean(row.pinned)} as ComputedTrendSeries;

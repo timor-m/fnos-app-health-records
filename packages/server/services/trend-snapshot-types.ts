@@ -1,6 +1,6 @@
 import type { computeTrendSeries } from './records.service';
 
-export const trendSnapshotAlgorithmVersion = 'trend-analysis-5-measurement-identity';
+export const trendSnapshotAlgorithmVersion = 'trend-analysis-9-report-types';
 export type ComputedTrendSeries = ReturnType<typeof computeTrendSeries>[number];
 export type TrendSnapshotJob = {
   memberId: string;
@@ -42,4 +42,5 @@ export type TrendSnapshotResult = {
   affectedKeys: string[];
   order: string[];
 };
-export const trendSeriesKey = (indicatorKey: string, unit: string | null) => JSON.stringify([indicatorKey, unit || '']);
+export const trendSeriesKey = (indicatorKey: string, unit: string | null, reportType?: string) =>
+  JSON.stringify(reportType ? [indicatorKey, unit || '', reportType] : [indicatorKey, unit || '']);

@@ -15,7 +15,7 @@ export default defineEventHandler((event) => {
   if (typeof query.memberId !== 'string' || !query.memberId) throw createError({statusCode:400,statusMessage:'请选择成员'});
   const groups = trendFilterKeys(query, 'groupKeys');
   const indicators = trendFilterKeys(query, 'indicatorKeys');
-  const {series,groups:tree} = readLegacyTrendSnapshot(user, query.memberId);
+  const {series,groups:tree} = readLegacyTrendSnapshot(user, query.memberId, query.reportType);
   const filtered = !groups.length && !indicators.length ? series : filterTrendGroups(series, tree, groups, indicators);
   return trendResponse(event, query.includeGroups === 'true' ? {series:filtered,groups:tree} : filtered);
 });

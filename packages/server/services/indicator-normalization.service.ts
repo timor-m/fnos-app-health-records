@@ -1,3 +1,4 @@
+import {describeObservationReference,deriveReviewedDisplayFlag} from './observation-reference-rules.service';
 import {boneSites,boneSiteLabel} from '../../shared/bone-density';
 import { repairLegacyObservationUnitEvidence } from './observation-evidence-repair.service';
 import { hasLostMeasurementBound, hasLostMeasurementInterval, parseExactMeasurement, leadingMeasurementNumber, measurementEvidenceRegions } from '../utils/measurement-bound';
@@ -13,10 +14,7 @@ import {
   activeIndicatorDictionaryVersion,
   ensureCoreDictionaryMaterialized
 } from "./indicator-dictionary.service";
-import {
-  deriveObservationDisplayAbnormal,
-  parseDictionaryReferenceRange
-} from "./observation-interpretation.service";
+import { parseDictionaryReferenceRange } from "./observation-interpretation.service";
 import { assertMemberManage } from "./member.service";
 import { assessObservationReference, referenceColumnRole } from "./observation-reference.service";
 import { linkedObservationUnitQuotes } from "./observation-unit-evidence.service";
@@ -1957,10 +1955,10 @@ function migrateTrendPinsAfterNormalizationChange(input: {
 
 // 字典参考范围兜底：报告未提供参考边界时，用 canonical 指标的字典范围（如骨密度 T 值的 WHO 标准）
 // 重算展示口径异常标记。批量归一化与人工治理等所有 canonical 变化路径都会经过这里。
-function refreshDisplayFlagWithDictionaryReference(observationId: string, indicatorId: string | null) {
+export function refreshDisplayFlagWithDictionaryReference(observationId: string, indicatorId: string | null) {
   const db = getDatabase();
   const row = db.prepare(`
-    SELECT o.abnormal_flag AS abnormalFlag, o.result_text AS resultText,
+    SELECT o.report_id AS reportId,o.abnormal_flag AS abnormalFlag, o.result_text AS resultText,
       o.unit, c.canonical_key AS canonicalKey, c.default_unit AS catalogDefaultUnit,
       o.numeric_value AS numericValue, o.reference_low AS referenceLow,
       o.reference_high AS referenceHigh, o.reference_text AS referenceText,
@@ -1973,6 +1971,7 @@ function refreshDisplayFlagWithDictionaryReference(observationId: string, indica
     LEFT JOIN indicator_catalog c ON c.id = ?
     WHERE o.id = ?
   `).get(indicatorId, observationId) as {
+    reportId:string;
     abnormalFlag: "high" | "low" | "abnormal" | "normal" | null;
     resultText: string;
     unit: string | null;
@@ -2006,7 +2005,7 @@ function refreshDisplayFlagWithDictionaryReference(observationId: string, indica
   } catch {
     supportingText = [];
   }
-  const derived = deriveObservationDisplayAbnormal({
+  const derived = deriveReviewedDisplayFlag(describeObservationReference(row.reportId,observationId),{
     storedFlag: row.abnormalFlag,
     resultText: row.resultText,
     supportingText,

@@ -94,6 +94,35 @@ export function recoverHeaderAlignedTable<T extends PositionedText>(
     else if (Number(line.confidence) > Number(unique[index].confidence)) unique[index] = { ...line, id: unique[index].id };
   }
   if (unique.length !== lines.length) lines = unique;
+  // A parenthesized abbreviation may be fused with its result. Split only
+  // where a complete explicit header establishes the name/result boundary.
+  const resultHeadings = lines.flatMap(line => {
+    const box = geometry(line.box);
+    return box && isCurrentResultColumn(String(line.text || '')) ? [{line, box}] : [];
+  });
+  const unsplitLines = lines;
+  lines = lines.flatMap((line): T[] => {
+    const box = geometry(line.box);
+    const match = String(line.text || '').normalize('NFKC').match(/^(\([A-Za-zβΒαΑ][A-Za-z0-9βΒαΑ ._-]*\))\s*([<>≤≥]?\s*[-+]?\d+(?:\.\d+)?)$/);
+    if (!box || !match || validOcrTableCell(line.tableCell)) return [line];
+    const headers = resultHeadings.filter(header => {
+      const edge = header.box.left - header.box.height;
+      return header.box.bottom < box.top && box.left < edge && box.right > header.box.left
+        && lines.some(other => {
+          const b = geometry(other.box);
+          return b && nameHeader.test(normalizeOcrTableHeader(String(other.text || '')))
+            && b.right < header.box.left && Math.abs(b.y-header.box.y) < header.box.height;
+        });
+    });
+    if (headers.length !== 1) return [line];
+    const edge = headers[0].box.left - headers[0].box.height;
+    const sourceLineIds = line.sourceLineIds || [String(line.id)];
+    return [
+      {...line,id:`${line.id}:code`,text:match[1],sourceLineIds,box:[box.left,box.top,edge,box.bottom]},
+      {...line,id:`${line.id}:result`,text:match[2],sourceLineIds,box:[edge,box.top,box.right,box.bottom]},
+    ];
+  });
+  if (lines.length === unsplitLines.length) lines = unsplitLines;
   const originalItems = lines.flatMap((line, index) => {
     const box = geometry(line.box);
     return box && typeof line.text === 'string' ? [{ line, index, members:[index], box, text: normalizeOcrTableHeader(line.text) }] : [];
@@ -201,6 +230,23 @@ export function recoverHeaderAlignedTable<T extends PositionedText>(
         .reduce((bottom, item) => Math.min(bottom, y(item) - item.box.height / 2), Infinity);
       let body = items.filter(item => y(item) > y(anchor) + Math.min(item.box.height, anchor.box.height) / 2
         && y(item) < nextHeader && column(item) >= 0 && !recognitionMarker.test(item.text));
+      // Join a separate abbreviation to exactly one name on the same row.
+      // Standalone abbreviations and multiple competing names remain untouched.
+      const codes = body.filter(item => column(item) === nameCol
+        && /^\([A-Za-zβΒαΑ][A-Za-z0-9βΒαΑ ._-]*\)$/.test(item.text.normalize('NFKC')));
+      for (const code of codes) {
+        const names = body.filter(item => item !== code && !codes.includes(item)
+          && column(item) === nameCol && /\p{L}/u.test(item.text)
+          && item.box.right <= code.box.left
+          && Math.abs(y(item)-y(code)) < Math.min(item.box.height,code.box.height)*.5
+          && !validOcrTableCell(item.line.tableCell) && !validOcrTableCell(code.line.tableCell));
+        if (names.length !== 1) continue;
+        const name = names[0];
+        body = body.filter(item => item !== code).map(item => item !== name ? item : {
+          ...name,text:name.text+code.text,members:[...name.members,...code.members],
+          box:geometry([name.box.left,Math.min(name.box.top,code.box.top),code.box.right,Math.max(name.box.bottom,code.box.bottom)])!,
+        });
+      }
       const modelHeader = headers.some(item => validOcrTableCell(item.line.tableCell));
       const trusted = (item: typeof anchor) => validOcrTableCell(item.line.tableCell) && !item.line.tableUnsafe
         && (modelHeader || item.line.tableCell.columns === headers.length && item.line.tableCell.column === column(item));
@@ -297,7 +343,11 @@ export function recoverHeaderAlignedTable<T extends PositionedText>(
           const col = column(item);
           const auxiliary = ![nameCol, resultCols[0]].includes(col) && headers[col]?.text !== '单位';
           if (sameRow.includes(item) || (auxiliary && !administrativeLabel.test(item.text)
-            && rowY(item) >= rowY(name) && rowY(item) + item.box.height / 2 < bottom)) {
+            && rowY(item) >= rowY(name) && (rowY(item) + item.box.height / 2 < bottom
+              || /参考/.test(headers[col]?.text || '')
+                && sameRow.some(ref => column(ref) === col && /绝经|女性|男性|年龄|岁|组|成人|儿童/.test(ref.text))
+                && /\d+(?:\.\d+)?\s*[-~～]\s*\d/.test(item.text)
+                && rowY(item) < Math.min(nextName ? rowY(nextName) - Math.min(height,nextName.box.height)*.25 : Infinity, rowY(name)+height*3)))) {
             for (const index of item.members) {
               if (rows.has(index) || conflicting.has(index)) { rows.delete(index); conflicting.add(index); continue; }
               if (!trusted(item)) rows.set(index, { row: rowNumber, column: col, unsafe: rowUnsafe });

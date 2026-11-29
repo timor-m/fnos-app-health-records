@@ -670,13 +670,13 @@ h1, h2, h3, p, dl, dt, dd { margin: 0; }
 .trend-subsection > h3 { display: flex; align-items: baseline; gap: 7px; color: var(--ink-2); font-size: 16px; }
 .trend-subsection > h3 small { color: var(--muted); font-size: 12px; font-weight: 700; }
 .trend-filter-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) 128px 128px;
+  display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 128px);
   align-items: center; gap: 8px; margin-bottom: 6px;
 }
 
 .trend-search-field { min-height: 38px; max-width: none; }
-.trend-group-select, .trend-status-select { width: 128px; min-width: 0; }
-.trend-group-select .form-select-trigger, .trend-status-select .form-select-trigger { height: 38px; }
+.trend-source-select, .trend-group-select, .trend-status-select { width: 128px; min-width: 0; }
+.trend-source-select .form-select-trigger, .trend-group-select .form-select-trigger, .trend-status-select .form-select-trigger { height: 38px; }
 .trend-filter-summary { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
 .trend-admin-issue-entry {
   display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 9px 12px;
@@ -726,12 +726,14 @@ h1, h2, h3, p, dl, dt, dd { margin: 0; }
 /* 图表整行铺满卡片：最新值与图表上下堆叠，滚动区用负边距抵消卡片内边距，
    宽度等于卡片宽度；内容侧保留同样的视觉内边距。 */
 .trend-main { position: relative; display: grid; grid-template-columns: 1fr; gap: 10px; }
-.trend-latest { position: relative; display: grid; gap: 4px; }
+.trend-latest { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; }
+.trend-latest > span { grid-column: 1; grid-row: 1; }
+.trend-latest > strong, .trend-latest > small, .trend-latest > p { grid-column: 1 / -1; }
 .trend-latest > span { color: var(--muted); font-size: 12px; font-weight: 700; }
 .trend-latest strong { color: var(--ink); font-size: 28px; letter-spacing: 0; line-height: 1; }
 .trend-latest small { margin-left: 4px; color: var(--muted); font-size: 12px; letter-spacing: 0; }
 .trend-latest p, .trend-range { color: var(--muted); font-size: 12px; }
-.trend-latest .trend-detail-popover-wrap { position: absolute; top: -4px; right: -10px; margin: 0; }
+.trend-latest .trend-detail-popover-wrap { position: static; grid-column: 2; grid-row: 1; margin: 0; }
 .trend-latest .trend-detail-toggle { background: var(--surface); }
 .trend-latest .trend-detail-toggle[aria-expanded="true"], .trend-latest .trend-detail-toggle:hover { background: var(--brand-softer); }
 .trend-chart-scroll {
@@ -826,16 +828,18 @@ h1, h2, h3, p, dl, dt, dd { margin: 0; }
   color: var(--muted); font-size: 12px; font-weight: 800;
 }
 .trend-excluded-point {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
   padding: 7px 8px; border-radius: 10px; background: var(--surface);
 }
-.trend-excluded-point div { min-width: 0; display: grid; gap: 2px; }
+.trend-excluded-point > div:first-child { flex: 1 0 100%; }
+.trend-excluded-point button:disabled { opacity: .55; }
+.trend-excluded-point > div:first-child { min-width: 0; display: grid; gap: 2px; }
 .trend-excluded-point strong, .trend-excluded-point small {
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .trend-excluded-point strong { font-size: 12px; }
 .trend-excluded-point small { color: var(--muted); font-size: 12px; }
-.trend-excluded-point button {
+.trend-excluded-point > button {
   min-width: 40px; height: 26px; border: 0; border-radius: 999px; padding: 0 8px;
   background: var(--fill-2); color: var(--ink); font-size: 12px; font-weight: 800;
 }
@@ -2993,10 +2997,11 @@ input[type="date"]::-webkit-calendar-picker-indicator { opacity: .5; cursor: poi
 
   .trend-filter-row {
     position: sticky; top: calc(58px + var(--safe-top)); z-index: 10;
-    grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
+    grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
     margin-bottom: 0; padding: 0 0 3px;
   }
-  .trend-group-select, .trend-status-select { width: 100%; min-width: 0; }
+  .trend-source-select, .trend-group-select, .trend-status-select { width: 100%; min-width: 0; }
+  .trend-source-select .form-select-trigger,
   .trend-group-select .form-select-trigger,
   .trend-status-select .form-select-trigger {
     height: 34px; min-height: 34px; border-radius: 10px; font-size: 14px;
@@ -4529,4 +4534,18 @@ input[type="date"]::-webkit-calendar-picker-indicator { opacity: .5; cursor: poi
   .trend-measurement-row { gap: 4px; }
   .trend-measurement-switch { gap: 2px; }
   .trend-measurement-switch > button { min-height: 30px; padding: 4px 8px; font-size: 11px; }
+}
+
+/* Keep trend review visible without adding another card row. */
+.trend-detail-popover-wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; }
+.trend-review-toggle { border: 0; padding: 3px 4px; border-radius: 0; background: transparent; box-shadow: none; color: var(--brand-strong); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.trend-review-toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.trend-review-popover { gap: 6px; }
+.trend-review-popover .trend-review-target { color: var(--muted); margin: 0; }
+.trend-review-popover .trend-review-list { display: grid; gap: 6px; }
+.trend-review-popover .trend-excluded-point { gap: 4px 6px; padding: 7px; background: var(--fill-1); }
+.trend-review-popover .trend-review-reason { margin: 1px 0; color: var(--muted); overflow-wrap: anywhere; word-break: normal; }
+@media (max-width: 760px) {
+  .trend-review-toggle, .trend-review-popover .trend-excluded-point > button { min-height: 32px; }
+  .trend-review-popover { overscroll-behavior: contain; }
 }

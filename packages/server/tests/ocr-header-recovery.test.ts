@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { closeDatabaseForTests, getDatabase } from '../database/client.ts';
-import { duplicatedOcrResultName, recoverHeaderAlignedTable, uncoveredOcrResultIds } from '../services/ocr-table-structure.ts';
+import { type OcrTableCell, duplicatedOcrResultName, recoverHeaderAlignedTable, uncoveredOcrResultIds } from '../services/ocr-table-structure.ts';
 import { rebuildOcrPages, observationFieldConfidenceIssue, trustedOcrNameReviewCandidate } from '../services/ai-input-planner.service.ts';
 import { mappedOcrMeasurement, mappedOcrResultCells } from '../services/ocr-table-columns.ts';
 
@@ -599,3 +599,31 @@ test('two to four wrapped name lines retain every source without merging competi
     }
   }
 }));
+
+test('explicit reference/method headers preserve separate abbreviations and fused abbreviation results', () => {
+  const line = (id:string,text:string,x:number,y:number,right:number): {id:string;text:string;box:number[];confidence:number;tableCell?:OcrTableCell;tableUnsafe?:boolean} => ({id,text,box:[x,y,right,y+20],confidence:.99});
+  const raw = [
+    line('h1','项目名称',90,10,190),line('h2','结果',350,10,390),
+    line('h3','单位',520,10,560),line('h4','参考值/区间',610,10,710),line('h5','检验方法',770,10,860),
+    line('n1','合成项目甲',90,50,190),line('c1','(ABC)',260,50,310),line('v1','8.25',350,50,395),
+    line('u1','U/L',520,50,560),line('r1','0-12',610,50,680),
+    line('n2','合成项目乙',90,85,190),line('c2','(DEF)7.25',260,85,395),line('u2','U/L',520,85,560),
+    line('r2','组甲:0-10',610,85,710),line('r3','组乙:0-20',610,110,710),
+    line('n3','合成项目丙',90,125,190),line('v3','6.5',350,125,395),
+  ];
+  const recovered = recoverHeaderAlignedTable(raw);
+  for (const id of ['n1','c1','v1','n2','c2:code','c2:result']) {
+    const cell = recovered.find(l=>l.id===id)!;
+    assert.ok(cell.tableCell,id);
+    assert.equal(cell.tableUnsafe,false,id);
+  }
+  assert.equal(recovered.find(l=>l.id==='r3')?.tableCell?.row,recovered.find(l=>l.id==='n2')?.tableCell?.row);
+  assert.equal(recovered.find(l=>l.id==='c2:result')?.text,'7.25');
+  assert.equal(recovered.find(l=>l.id==='c2:result')?.tableCell?.column,1);
+  assert.equal(recovered.find(l=>l.id==='c1')?.tableCell?.row,recovered.find(l=>l.id==='n1')?.tableCell?.row);
+  // A code without explicit headings or a value contained in the name column
+  // must not be split by suffix guessing.
+  assert.equal(recoverHeaderAlignedTable([raw[11]])[0].text,'(DEF)7.25');
+  const narrow = raw.map(l=>l.id==='c2'?{...l,box:[240,85,310,105]}:l);
+  assert.ok(!recoverHeaderAlignedTable(narrow).some(l=>l.id==='c2:result'));
+});

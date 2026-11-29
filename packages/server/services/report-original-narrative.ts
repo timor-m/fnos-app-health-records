@@ -379,6 +379,11 @@ export function collectOriginalNarrativeSections(pages: NarrativeOcrPage[], refe
           active.title=`${department} · ${sectionTitle}`;
         } else {active=null;activeFromHeading=false;}
         continue;
+      } else if (active && activeFromHeading && /^(?:肝功能|肾功能|血糖|血常规|尿常规|心电图)[:：]\s*\S/.test(raw)) {
+        // Inline examination labels are body text, not an empty chapter boundary.
+        const title=raw.split(/[:：]/,1)[0];
+        const previous=active as {field:OriginalNarrativeField;title:string};
+        current=null;active={...previous,title:`${title} · ${sectionTitle}`};
       } else if (line.tableHeader || isBoundary(line.text)) {
         combinedAdvice=false;active=null;activeFromHeading=false;current=null;continue;
       }

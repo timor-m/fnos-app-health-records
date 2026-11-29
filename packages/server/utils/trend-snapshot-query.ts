@@ -24,7 +24,7 @@ export function snapshotQuery(query: Record<string, unknown>) {
   if (attention && !['all','attention','unflagged','abnormal','near_boundary'].includes(attention)) return fail();
   if (pin && !['all','only','exclude'].includes(pin)) return fail();
   return {memberId,filters: {
-    query:text('query',200),group:text('group',180),section:text('section',100),cursor:text('cursor',4000),
+    reportType:text('reportType',40),query:text('query',200),group:text('group',180),section:text('section',100),cursor:text('cursor',4000),
     limit:number('limit'),version:number('version'),
     attention:attention as TrendSnapshotFilters['attention'],pin:pin as TrendSnapshotFilters['pin']
   } satisfies TrendSnapshotFilters};

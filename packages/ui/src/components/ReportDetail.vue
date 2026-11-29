@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import {hasReferenceGroups} from "../utils/reference-rule-labels";
+import ReferenceRuleSummary from "./ReferenceRuleSummary.vue";
+import {parseReferenceRules} from "../../../shared/reference-rule-parser";
+import ObservationReferenceRules from "./ObservationReferenceRules.vue";
+import { parseReferenceAgeConditions } from "../../../shared/reference-age-conditions";
 import ReportOriginalText from './ReportOriginalText.vue';
 import {cardiacSites,cardiacModalities,isCardiacMeasurement,cardiacContextLabel,cardiacMethod} from "../../../shared/cardiac-measurements";
 import BoneDensityEditor from "./BoneDensityEditor.vue";
@@ -176,6 +181,13 @@ const triggeringAi = ref(false);
 const reprocessingReport = ref(false);
 const refreshingOriginalText=ref(false);
 const originalGroupingError=ref("");
+const originalGroupingHint = computed(() => {
+  if (!detail.value) return '';
+  const status = detail.value.originalNarrativeSourceStatus;
+  if (status === 'no_pages' || !detail.value.pages.length) return '缺少报告原件，无法更新原文分组。';
+  if (status === 'missing_ocr') return '部分页面缺少识别文字，请先完成本地识别。';
+  return '';
+});
 watch(()=>props.reportId,()=>{refreshingOriginalText.value=false;originalGroupingError.value="";});
 const cancellingJobs = ref(false);
 const trashingReport = ref(false);
@@ -188,6 +200,7 @@ const clinicalFactEditor = ref<{
 } | null>(null);
 const structuredSectionEditor = ref<ReportDetail["structuredSections"][number] | null | "create">(null);
 const allObservationsOpen = ref(false);
+const referencePanels = ref<InstanceType<typeof ObservationReferenceRules>[]>([]);
 const observationEditorOpen = ref(false);
 const editingObservationId = ref<string | null>(null);
 const isAddingObservation = computed(() => observationEditorOpen.value && !editingObservationId.value);
@@ -232,6 +245,7 @@ function closeBoneDensityEditor() {
   boneDensityOpen.value = false;
   void nextTick(() => observationAddTrigger.value?.focus());
 }
+async function referenceRulesUpdated(){await loadDetail(props.reportId,true);emit('updated');}
 async function boneDensitySaved(){boneDensityOpen.value=false;await loadDetail(props.reportId,true);emit("updated");}
 const observationCatalogQuery = ref("");
 const observationCatalogOptions = ref<IndicatorCatalogOption[]>([]);
@@ -976,6 +990,9 @@ async function chooseObservationAddType(value: string) {
 
 async function closeAllObservations() {
   if(reviewBusy.value||orderSaving.value)return;
+  for (const panel of referencePanels.value) {
+    if (!await panel.confirmLeave()) return;
+  }
   if(orderEditing.value&&!await orderLeave.confirmLeave())return;
   if(!await closeObservationEditor())return;
   orderEditing.value=false;orderLeave.reset();reviewSelectionMode.value=false;reviewedSelection.value=[];
@@ -1107,7 +1124,8 @@ function observationFlagClass(item: ReportDetail["observations"][number]) {
 }
 
 function observationSectionLabel(item: ReportDetail["observations"][number]) {
-  const section=(item.sectionName || item.normalizedName || '').trim();
+  const candidate=(item.sectionName || '').trim();
+  const section=[item.itemName,item.normalizedName].some(name=>name?.trim()===candidate)?'':candidate;
   return isCardiacMeasurement(item.canonicalKey || '') || item.examinationModality ? [section,cardiacSites.find(site=>site[0]===item.measurementSite)?.[1],cardiacContextLabel(item.examinationModality,item.method)].filter(Boolean).join(' · ') : section;
 }
 
@@ -1115,12 +1133,19 @@ function observationValueLine(item: ReportDetail["observations"][number]) {
   return formatRawIndicatorResult(item.resultText, item.unit);
 }
 
+function observationHasReferencePanel(item: ReportDetail["observations"][number]) {
+  return Boolean(item.referenceRules && (hasReferenceGroups(item.referenceRules.rules) || item.referenceRules.reviewStatus!=='unconfirmed'));
+}
+
 function observationReferenceLine(item: ReportDetail["observations"][number]) {
+  const state=item.referenceRules;
+  const selected=state?.selection.status==='selected'?state.rules.find(rule=>rule.id===state.selection.ruleId):null;
+  const text=selected?.source.text||item.referenceText;
   return formatReferenceRange({
     referenceLow: item.referenceLow,
     referenceHigh: item.referenceHigh,
-    referenceText: item.referenceText,
-    unit: item.referenceText ? null : item.unit,
+    referenceText: text,
+    unit: text ? null : item.unit,
   }, "");
 }
 
@@ -1968,7 +1993,7 @@ async function dismissMemberMismatch() {
 }
 
 async function refreshOriginalTextGrouping() {
-  if(!canManageReport.value || !detail.value || refreshingOriginalText.value || hasRunningJobs.value) return;
+  if(!canManageReport.value || !detail.value || refreshingOriginalText.value || hasRunningJobs.value || originalGroupingHint.value) return;
   const reportId=props.reportId,context=reportContextSeq;
   refreshingOriginalText.value=true;originalGroupingError.value='';
   try {
@@ -2596,7 +2621,7 @@ onActivated(() => {
         <div><h4>AI 整理结果</h4><p>{{ hasAiContent ? "以下为已整理或人工补充的内容，请核对原件。" : "AI 尚未整理出结构化内容。" }}</p></div>
         <div class="section-title-actions">
           <button v-if="canManageReport && detail && !detail.observations.length" class="soft-action-button" type="button" :disabled="jobsLoading || hasRunningJobs" @click="allObservationsOpen = true; openObservationEditor()"><Plus :size="15" />补充指标</button>
-          <button v-if="canManageReport" type="button" class="soft-action-button" :disabled="refreshingOriginalText || jobsLoading || hasRunningJobs" title="仅使用已保存的识别文字整理这四栏；不调用 AI，不改指标、人工校对和归档状态" @click="refreshOriginalTextGrouping">
+          <button v-if="canManageReport" type="button" class="soft-action-button" :disabled="refreshingOriginalText || jobsLoading || hasRunningJobs || Boolean(originalGroupingHint)" title="仅使用已保存的识别文字整理这四栏；不调用 AI，不改指标、人工校对和归档状态" @click="refreshOriginalTextGrouping">
             <LoaderCircle v-if="refreshingOriginalText" class="spin-icon" :size="16" />
             {{ refreshingOriginalText ? '更新分组中' : '仅更新原文分组' }}
           </button>
@@ -2608,6 +2633,7 @@ onActivated(() => {
           <Sparkles :size="19" />
         </div>
       </div>
+      <p v-if="canManageReport && originalGroupingHint && !jobsLoading && !hasRunningJobs" class="muted" role="status">{{ originalGroupingHint }}</p>
       <p v-if="originalGroupingError" class="inline-panel-error" role="alert">{{ originalGroupingError }}</p>
       <div v-if="hasAiContent" class="ai-content">
         <section v-if="detail?.summary || detail?.impression || detail?.recommendation" class="ai-section-grid">
@@ -2826,7 +2852,8 @@ onActivated(() => {
             <article v-for="item in visibleObservations" :key="item.id">
               <div class="observation-title"><strong>{{ item.itemName }}</strong><IndicatorHint v-if="observationAttentionHint(item)" :text="observationAttentionHint(item)" label="查看指标待核对提示" /><span class="observation-source-label">{{ observationSourceLabel(item) }}</span></div>
               <p>{{ observationValueLine(item) }}<IndicatorHint v-if="observationComputedFlagHint(item)" :text="observationComputedFlagHint(item)" :label="`${item.itemName}的异常标记说明`"><template #trigger="{ toggle, open, panelId }"><button type="button" class="observation-flag" :class="observationFlagClass(item)" :title="item.abnormalReason || undefined" :aria-expanded="open" :aria-controls="open ? panelId : undefined" @click="toggle">{{ observationFlagLabel(item) }}</button></template></IndicatorHint><em v-else-if="observationFlagVisible(item)" :class="observationFlagClass(item)" :title="item.abnormalReason || undefined">{{ observationFlagLabel(item) }}</em></p>
-                <div v-if="observationSectionLabel(item) || observationReferenceLine(item)" class="observation-meta"><span v-if="observationSectionLabel(item)">{{ observationSectionLabel(item) }}</span><span v-if="observationReferenceLine(item)">{{ observationReferenceLine(item) }}</span></div>
+                <ReferenceRuleSummary v-if="item.referenceRules && hasReferenceGroups(item.referenceRules.rules)" :rules="item.referenceRules.rules" :selection="item.referenceRules.selection" compact />
+                <div v-if="observationSectionLabel(item) || (!(item.referenceRules && hasReferenceGroups(item.referenceRules.rules)) && observationReferenceLine(item))" class="observation-meta"><span v-if="observationSectionLabel(item)">{{ observationSectionLabel(item) }}</span><span v-if="!(item.referenceRules && hasReferenceGroups(item.referenceRules.rules)) && observationReferenceLine(item)">{{ observationReferenceLine(item) }}</span></div>
             </article>
           </div>
           <div class="observation-panel-footer">
@@ -3146,8 +3173,9 @@ onActivated(() => {
                 <p>{{ observationValueLine(item) }}<IndicatorHint v-if="observationComputedFlagHint(item)" :text="observationComputedFlagHint(item)" :label="`${item.itemName}的异常标记说明`"><template #trigger="{ toggle, open, panelId }"><button type="button" class="observation-flag" :class="observationFlagClass(item)" :title="item.abnormalReason || undefined" :aria-expanded="open" :aria-controls="open ? panelId : undefined" @click="toggle">{{ observationFlagLabel(item) }}</button></template></IndicatorHint><em v-else-if="observationFlagVisible(item)" :class="observationFlagClass(item)" :title="item.abnormalReason || undefined">{{ observationFlagLabel(item) }}</em></p>
                 <button v-if="canManageReport" class="observation-edit-button" type="button" title="编辑指标" :disabled="orderEditing || reviewSelectionMode" @click.stop="openObservationEditor(item)"><Pencil :size="15" /></button>
                 <button v-if="canManageReport" class="observation-edit-button observation-delete-button" type="button" title="删除指标" aria-label="删除指标" :disabled="orderEditing || reviewSelectionMode" @click.stop="removeObservation(item)"><Trash2 :size="15" /></button>
-                <div v-if="observationViewMode === 'source'" class="observation-source-order-status"><span>{{ item.displayTier === 'primary' ? '可用于趋势' : observationDetailGroup(item) === 'review' ? '待核对' : observationDetailGroup(item) === 'qualitative' ? '定性结果' : '其他检查记录' }}</span><span v-if="section.unpositionedIds.has(item.id)"> · 位置待确认</span></div>
-                <div v-if="observationSectionLabel(item) || item.manualReviewed || observationReferenceLine(item)" class="observation-meta"><span v-if="observationSectionLabel(item) || item.manualReviewed"><template v-if="observationSectionLabel(item)">{{ observationSectionLabel(item) }}</template><em v-if="item.manualReviewed" class="observation-manual-chip">人工校对</em></span><span v-if="observationReferenceLine(item)">{{ observationReferenceLine(item) }}</span></div>
+                <ObservationReferenceRules ref="referencePanels" v-if="item.referenceRules && observationHasReferencePanel(item)" :report-id="reportId" :observation-id="item.id" :source-version="detail.sourceVersion" :assessment="item.referenceRules" :reference-text="item.referenceText" :unit="item.unit" :reported-flag="item.reportedAbnormalFlag" :can-manage="canManageReport" :busy="reviewSelectionMode || orderEditing || hasRunningJobs" @updated="referenceRulesUpdated" />
+              <div v-if="observationViewMode === 'source'" class="observation-source-order-status"><span>{{ item.displayTier === 'primary' ? '可用于趋势' : observationDetailGroup(item) === 'review' ? '待核对' : observationDetailGroup(item) === 'qualitative' ? '定性结果' : '其他检查记录' }}</span><span v-if="section.unpositionedIds.has(item.id)"> · 位置待确认</span></div>
+                <div v-if="observationSectionLabel(item) || item.manualReviewed || (!observationHasReferencePanel(item) && observationReferenceLine(item))" class="observation-meta"><span v-if="observationSectionLabel(item) || item.manualReviewed"><template v-if="observationSectionLabel(item)">{{ observationSectionLabel(item) }}</template><em v-if="item.manualReviewed" class="observation-manual-chip">人工校对</em></span><span v-if="!observationHasReferencePanel(item) && observationReferenceLine(item)">{{ observationReferenceLine(item) }}</span></div>
               </article>
             </div>
           </section>
@@ -3266,6 +3294,8 @@ onActivated(() => {
                   <label><span>参考上限</span><input v-model.number="observationForm.referenceHigh" type="number" step="any" @input="referenceBoundsEdited.high=true" /></label>
                   <label><span>异常标记</span><FormSelect v-model="observationForm.abnormalFlag" :options="observationFlagOptions" aria-label="异常标记" /></label>
                   <label><span>参考范围原文</span><input v-model="observationForm.referenceText" @input="referenceTextChanged" /></label>
+                  <p v-if="parseReferenceAgeConditions(observationForm.referenceText).length" class="preview-hint">原文年龄条件：{{ parseReferenceAgeConditions(observationForm.referenceText).map(condition => condition.sourceText).join("；") }}。请对照下方分组预览核对。</p>
+                  <ReferenceRuleSummary :rules="parseReferenceRules({text:observationForm.referenceText,unit:observationForm.unit,verified:false})" preview />
                   </div>
                   <p v-if="autoReferenceBounds.low!==null && !referenceBoundsEdited.low || autoReferenceBounds.high!==null && !referenceBoundsEdited.high" class="preview-hint">已按参考原文补填，请核对后保存。此处预览尚未写入报告。</p>
                 </details>

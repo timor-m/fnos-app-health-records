@@ -248,7 +248,7 @@ export function assessObservationInterpretation(input: {
 /* 列表计数等 SQL 场景需要持久化的展示口径异常标记。
    推导逻辑必须与读取期保持一致：参考范围先经可信度治理，数值缺失时
    从结果文本解析，证据行作为辅助标记来源。版本号用于逻辑变更后触发回填。 */
-export const observationDisplayFlagDerivationVersion = 5;
+export const observationDisplayFlagDerivationVersion = 6;
 
 /* 解析指标字典 reference_range_json；无数值边界时返回 null，不参与兜底。 */
 export function parseDictionaryReferenceRange(value: string | null | undefined) {

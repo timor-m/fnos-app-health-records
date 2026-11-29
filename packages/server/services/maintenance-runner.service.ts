@@ -1,3 +1,4 @@
+import {createReportReferenceRuleReader,deriveReviewedDisplayFlag} from './observation-reference-rules.service';
 import {purgeExpiredHealthProcesses} from './health-process-trash.service';
 import { purgeExpiredVaccinations, purgeExpiredStandaloneRecords } from './health-record-trash.service';
 import { scheduleMaintenance, maintenanceTick, maintenanceRunning, maintenanceGcFinished, maintenanceFailed } from "../utils/maintenance-state";
@@ -15,7 +16,7 @@ import {
 } from "./indicator-normalization.service";
 import { startIndicatorNormalizationTaskRunner } from "./indicator-normalization-task.service";
 import {
-  deriveObservationDisplayAbnormal,
+
   observationDisplayFlagDerivationVersion
 } from "./observation-interpretation.service";
 
@@ -113,7 +114,7 @@ export function runObservationDisplayFlagBackfillIfNeeded() {
   if (previousVersion >= observationDisplayFlagDerivationVersion) return null;
   const db = getDatabase();
   const rows = db.prepare(`
-    SELECT observations.id, observations.unit, catalog.canonical_key AS canonicalKey, catalog.default_unit AS catalogDefaultUnit, abnormal_flag AS abnormalFlag, result_text AS resultText,
+    SELECT observations.report_id AS reportId, observations.id, observations.unit, catalog.canonical_key AS canonicalKey, catalog.default_unit AS catalogDefaultUnit, abnormal_flag AS abnormalFlag, result_text AS resultText,
       numeric_value AS numericValue, reference_low AS referenceLow,
       reference_high AS referenceHigh, reference_text AS referenceText,
       evidence_json AS evidenceJson,
@@ -125,7 +126,9 @@ export function runObservationDisplayFlagBackfillIfNeeded() {
       ON normalizations.observation_id = observations.id
     LEFT JOIN indicator_catalog catalog
       ON catalog.id = normalizations.indicator_id
+    ORDER BY observations.report_id
   `).all() as Array<{
+    reportId:string;
     id: string;
     abnormalFlag: "high" | "low" | "abnormal" | "normal" | null;
     resultText: string;
@@ -146,7 +149,10 @@ export function runObservationDisplayFlagBackfillIfNeeded() {
   `);
   db.exec("BEGIN IMMEDIATE");
   try {
+    let reportId:string|undefined;
+    let readRules:ReturnType<typeof createReportReferenceRuleReader>;
     for (const row of rows) {
+      if(reportId!==row.reportId){reportId=row.reportId;readRules=createReportReferenceRuleReader(reportId);}
       let supportingText: Array<string | null> = [];
       try {
         const evidence = JSON.parse(row.evidenceJson) as unknown;
@@ -161,7 +167,7 @@ export function runObservationDisplayFlagBackfillIfNeeded() {
         supportingText = [];
       }
       const reference = assessPersistedObservationReference(row);
-      const derived = deriveObservationDisplayAbnormal({
+      const derived = deriveReviewedDisplayFlag(readRules!(row.id),{
         storedFlag: row.abnormalFlag,
         resultText: row.resultText,
         supportingText,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { collectOriginalNarrativeSections, originalNarrativeFieldsFromSections, parseNarrativeSectionReferences } from '../services/report-original-narrative';
+import { restoreOriginalNarrativeSections, collectOriginalNarrativeSections, originalNarrativeFieldsFromSections, parseNarrativeSectionReferences } from '../services/report-original-narrative';
 const page=(pageNumber:number,texts:string[])=>({pageNumber,lines:texts.map((text,index)=>({id:`p${pageNumber}-${index}`,text}))});
 
 test('retains every department summary, conclusion, finding and recommendation in source order',()=>{
@@ -325,4 +325,15 @@ test('method parentheses remain inside project captions and the first-review sig
  const sections=collectOriginalNarrativeSections([page(1,['本次体检的异常结果汇总及建议','【超声骨密度（跟骨）检测】','完整建议原文。','初审医师：','合成署名不应进入正文','【合成印章】','印章文字不得作为建议'])]);
  assert.equal(sections.length,1);assert.equal(sections[0].title,'超声骨密度（跟骨）检测 · 本次体检的异常结果汇总及建议');
  assert.deepEqual(sections[0].lines.map(l=>l.text),['完整建议原文。']);
+});
+
+
+test('keeps inline examination-labelled prose under OCR narrative headings',()=>{
+  const pages=[{pageNumber:1,lines:['检查所见','肝功能：保留两项酶学测量。','血糖：本次为空腹测量。','结论','肝功能：结合原始数值核对。','血糖：保留结果供对照。','医生建议','肝功能：核对检查日期。','血糖：注明空腹状态。'].map(text=>({text}))}];
+  const result=originalNarrativeFieldsFromSections(restoreOriginalNarrativeSections(pages,{}));
+  assert.match(result.findings || '',/肝功能：保留两项酶学测量。/);
+  assert.match(result.findings || '',/血糖 · 检查所见/);
+  assert.match(result.impression || '',/血糖：保留结果供对照。/);
+  assert.match(result.recommendation || '',/肝功能：核对检查日期。/);
+  assert.match(result.recommendation || '',/血糖 · 医生建议/);
 });

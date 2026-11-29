@@ -1,3 +1,18 @@
+export const reportTypes = [
+  "checkup",
+  "laboratory",
+  "imaging",
+  "ultrasound",
+  "functional",
+  "pathology",
+  "outpatient",
+  "inpatient",
+  "prescription",
+  "billing",
+  "vaccination",
+  "other",
+] as const;
+
 /** Public content categories; storage objects and process links are not user categories. */
 export const healthCategories = ['report', 'imaging', 'symptom', 'monitoring', 'medication', 'vaccination'] as const;
 export type HealthCategory = typeof healthCategories[number];

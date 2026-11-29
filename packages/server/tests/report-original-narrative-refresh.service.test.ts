@@ -8,7 +8,7 @@ import {getDatabase,closeDatabaseForTests} from '../database/client';
 import {createMember,setMemberPermission} from '../services/member.service';
 import {createUpload} from '../services/upload.service';
 import {upsertManualReportFieldOverrides} from '../services/report-field-overrides.service';
-import {refreshReportOriginalNarratives} from '../services/report-original-narrative-refresh.service';
+import {getOriginalNarrativeSourceStatus,refreshReportOriginalNarratives} from '../services/report-original-narrative-refresh.service';
 import type {RequestUser} from '../domain/request-user';
 
 test('local narrative refresh changes only generated narrative columns, preserves manual data and never runs AI',()=>{
@@ -44,6 +44,7 @@ test('local narrative refresh changes only generated narrative columns, preserve
   const otherTables=()=>Object.fromEntries(tables.map(name=>[name,createHash('sha256').update(JSON.stringify(db.prepare(`SELECT * FROM "${name}" ORDER BY rowid`).all())).digest('hex')]));
   const row=()=>db.prepare('SELECT * FROM reports WHERE id=?').get(rid)!;
   const before=row(),untouched=otherTables();
+  assert.equal(getOriginalNarrativeSourceStatus(rid),'ready');
   const result=refreshReportOriginalNarratives(owner,rid,7),after=row();
   assert.deepEqual(result.updatedFields,['impression','recommendation','findings']);assert.deepEqual(result.protectedFields,['summary']);
   assert.equal(after.status,'ready');assert.equal(after.summary,'人工校对概述');assert.match(String(after.impression),/内科 · 结论/);
@@ -59,6 +60,7 @@ test('local narrative refresh changes only generated narrative columns, preserve
   assert.throws(()=>refreshReportOriginalNarratives(owner,rid,8),{statusCode:409});assert.deepEqual(row(),after);
   db.prepare("UPDATE processing_jobs SET status='completed' WHERE id='ai'").run();
   db.prepare("UPDATE ocr_results SET lines_json='[' WHERE job_id='ocr2'").run();
+  assert.equal(getOriginalNarrativeSourceStatus(rid),'missing_ocr');
   assert.throws(()=>refreshReportOriginalNarratives(owner,rid,8),{statusCode:409});assert.deepEqual(row(),after);
   db.prepare("UPDATE ocr_results SET lines_json=? WHERE job_id='ocr2'").run(JSON.stringify(lines2));
   // Without saved classification, unknown old content is retained, not erased.
