@@ -16,17 +16,18 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run test:packaging
       - name: Read package metadata
         id: package
         run: node -p "'version=' + require('./package.json').version" >> "$GITHUB_OUTPUT"
-      - run: npm run release:ci
+      - run: npm run check:ci
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: fnos-app-health-records-${{ steps.package.outputs.version }}-artifacts
           path: |
-            dist/app.tgz
-            dist/fnos-app-health-records-${{ steps.package.outputs.version }}.fpk
+            dist/fnos-app-health-records-${{ steps.package.outputs.version }}-dev.fpk
+            dist/fnos-app-health-records-${{ steps.package.outputs.version }}-dev.fpk.sha256
             .fnos-build/package/manifest
             .fnos-build/package/ICON.PNG
           if-no-files-found: error

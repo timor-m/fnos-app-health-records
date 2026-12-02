@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const rootDir = resolve(new URL("..", import.meta.url).pathname);
@@ -9,6 +9,15 @@ const packageDir = join(rootDir, ".fnos-build", "package");
 const template = JSON.parse(readFileSync(join(rootDir, "template.config.json"), "utf8"));
 const packageJson = JSON.parse(readFileSync(join(rootDir, "package.json"), "utf8"));
 const errors = [];
+
+const ocrDirectory = join(packageDir, "app", "ocr-worker");
+if (existsSync(ocrDirectory)) {
+  for (const name of readdirSync(ocrDirectory, { recursive: true })) {
+    if (name.includes("__pycache__") || /(?:^|[/\\])test_.*\.py$|\.py[co]$/.test(name)) {
+      errors.push(`OCR package contains development files: ${name}`);
+    }
+  }
+}
 
 function check(condition, message) {
   if (!condition) {

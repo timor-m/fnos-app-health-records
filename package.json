@@ -1,6 +1,6 @@
 {
   "name": "fnos-app-health-records",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "Self-hosted family health records, medication tracking and care timelines",
   "type": "module",
   "author": {
@@ -48,7 +48,7 @@
     "version:auto": "node scripts/bump-version.mjs auto",
     "validate:migrations": "node scripts/validate-migrations.mjs",
     "validate:release": "npm run validate:migrations && npm run dictionary:validate && node scripts/validate-release.mjs",
-    "release:ci": "npm run validate:release && npm test && npm run test:duplicates:benchmark && npm run typecheck && npm run download:fnpack && npm run pack:fpk",
+    "release:ci": "npm run validate:release && npm test && npm run test:duplicates:benchmark && npm run typecheck && npm run pack:fpk",
     "release:build": "npm run release:ci",
     "release": "node scripts/local-release.mjs",
     "start": "node scripts/start.mjs",
@@ -56,8 +56,11 @@
     "prepare:package": "node scripts/prepare-package.mjs",
     "validate:package": "node scripts/validate-package.mjs",
     "pack:app": "npm run build && npm run prepare:package && bash scripts/pack-app.sh && npm run validate:package",
-    "pack:fpk": "npm run pack:app && bash scripts/pack-fpk.sh",
-    "duplicates:evaluate": "tsx scripts/evaluate-report-duplicates.ts"
+    "pack:fpk": "npm run download:fnpack && npm run pack:app && bash scripts/pack-fpk.sh",
+    "duplicates:evaluate": "tsx scripts/evaluate-report-duplicates.ts",
+    "pack:fpk:dev": "npm run download:fnpack && npm run pack:app && bash scripts/pack-fpk.sh --nosign",
+    "test:packaging": "node --test tests/packaging.test.mjs",
+    "check:ci": "npm run validate:release && npm test && npm run test:duplicates:benchmark && npm run typecheck && npm run pack:fpk:dev"
   },
   "dependencies": {
     "@lucide/vue": "^1.25.0",

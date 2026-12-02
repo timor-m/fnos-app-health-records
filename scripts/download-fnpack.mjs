@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 
 const rootDir = resolve(dirname(new URL(import.meta.url).pathname), "..");
 const toolsDir = join(rootDir, "tools");
-const version = process.env.FNPACK_VERSION || "1.2.3";
+const version = process.env.FNPACK_VERSION || "1.3.3";
 const force = process.env.FNPACK_FORCE === "1";
 
 const platformMap = {

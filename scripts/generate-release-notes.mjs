@@ -42,8 +42,8 @@ ${changelogBody}
 
 ## 发布产物
 
-- \`dist/app.tgz\`：fnOS 应用载荷归档
-- \`dist/${template.appName}-${version}.fpk\`：可安装 fnOS 应用包
+- \`dist/${template.appName}-${version}.fpk\`：开发者签名的 fnOS 应用包
+- \`dist/${template.appName}-${version}.fpk.sha256\`：SHA-256 校验文件
 `;
 
 if (outputPath) {

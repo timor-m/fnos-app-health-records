@@ -138,3 +138,5 @@ dictionary/                  核心及远程指标字典
 scripts/                     开发、校验、构建和发布脚本
 docs/                        用户、开发和运维文档
 ```
+
+本地免签测试与 GitHub Actions 正式签名发布见 [FPK 签名说明](docs/FPK_SIGNING.md)。

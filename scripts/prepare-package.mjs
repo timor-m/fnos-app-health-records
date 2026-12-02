@@ -10,7 +10,7 @@ import {
   rmSync,
   writeFileSync
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 const rootDir = resolve(dirname(new URL(import.meta.url).pathname), "..");
 const packageDir = join(rootDir, ".fnos-build", "package");
@@ -63,7 +63,12 @@ for (const dir of [appServer, appUiImages, appOcrWorker, cmdDir, configDir, wiza
 }
 
 cpSync(outputDir, appServer, { recursive: true });
-cpSync(join(rootDir, "packages", "ocr-worker"), appOcrWorker, { recursive: true });
+// 仅复制 OCR 运行文件，不把本地 Python 缓存、测试和开发说明带入 FPK。
+cpSync(join(rootDir, "packages", "ocr-worker"), appOcrWorker, {
+  recursive: true,
+  filter: (source) => !["__pycache__", ".DS_Store", "README.md", "requirements-docker.txt"].includes(basename(source))
+    && !/^test_.*\.py$/.test(basename(source)) && !/\.py[co]$/.test(source)
+});
 chmodSync(join(appOcrWorker, "worker.py"), 0o755);
 chmodSync(join(appOcrWorker, "setup-runtime.sh"), 0o755);
 

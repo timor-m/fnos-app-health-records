@@ -4,7 +4,7 @@
 
 ## 当前版本关系
 
-本次发布版本为 **0.3.4**，对应 tag 为 `v0.3.4`，后续开发记入无编号 `Unreleased`。数据库沿用 v19，已有数据库在缺少测量部位、侧别或检查方式字段时先备份，再补齐可空字段。此前未发布包使用 0.3.1，临时安装包曾使用 0.3.0。0.3.2 已合入原 feat-event 的健康记录、症状、用药、接种与健康历程，并保留三角脚注名称兼容及定性指标身份保护。0.3.3 已于 2026-11-22 正式发布，对应 GitHub Release 与 tag 为 `v0.3.3`。O0007、O0008 的配套应用修复已纳入 0.3.2；远程字典使用独立 r28 草案，尚未发布，剩余待确认项不视为已全部修复。
+本次发布版本为 **0.3.5**，对应 tag 为 `v0.3.5`，后续开发记入无编号 `Unreleased`。数据库沿用 v19，已有数据库在缺少测量部位、侧别或检查方式字段时先备份，再补齐可空字段。此前未发布包使用 0.3.1，临时安装包曾使用 0.3.0。0.3.2 已合入原 feat-event 的健康记录、症状、用药、接种与健康历程，并保留三角脚注名称兼容及定性指标身份保护。0.3.3 已于 2026-11-22 正式发布，对应 GitHub Release 与 tag 为 `v0.3.3`。O0007、O0008 的配套应用修复已纳入 0.3.2；远程字典使用独立 r28 草案，尚未发布，剩余待确认项不视为已全部修复。
 
 **0.2.19 已封版**，包含报告补合并与撤销、识别失败后的手工补录与归档、校对保存可达性及抗体亚型匹配修复。发布产物以 `v0.2.19` tag、Docker 镜像及 GitHub Release 的实际结果为准；后续开发记入无编号 `Unreleased`，不自动递增下一版本。
 
@@ -25,10 +25,10 @@
 | 项 | 当前值 | 来源 |
 | --- | --- | --- |
 | 应用 ID | `fnos-app-health-records` | `template.config.json` |
-| 应用版本 | `0.3.4` | `package.json` |
-| fnOS manifest 版本 | `0.3.4` | `scripts/prepare-package.mjs` 从 `package.json` 写入 |
-| fnOS sub_version | `0.3.4.0` | `scripts/prepare-package.mjs` 生成 |
-| Docker 镜像版本 | `0.3.4` | GitHub Tag 工作流从 `package.json` 生成 |
+| 应用版本 | `0.3.5` | `package.json` |
+| fnOS manifest 版本 | `0.3.5` | `scripts/prepare-package.mjs` 从 `package.json` 写入 |
+| fnOS sub_version | `0.3.5.0` | `scripts/prepare-package.mjs` 生成 |
+| Docker 镜像版本 | `0.3.5` | GitHub Tag 工作流从 `package.json` 生成 |
 | Docker 镜像仓库 | `docker.io/timorm/fnos-app-health-records` | Docker Hub，可通过 `DOCKERHUB_IMAGE` 覆盖 |
 | 数据库 schema | `v19` | `packages/server/database/migrations.ts` 最后一个迁移版本 |
 | 数据库记录表 | `schema_migrations`、`app_upgrade_history` | 服务端首次启动时初始化或迁移 |
@@ -218,16 +218,16 @@ schema v6 -> v7
 
 ## 验证流程
 
-本地构建验证：
+本地免签构建验证：
 
 ```bash
-npm run release:ci
+npm run check:ci
 ```
 
 必须检查：
 
-- `npm run release:ci` 通过。
-- 该命令会依次执行发布元数据校验、数据库迁移校验、单元测试、类型检查、fnpack 下载、构建、包结构校验和 `.fpk` 打包；最终安装包按 `fnos-app-health-records-<package.version>.fpk` 命名。
+- 本地 `npm run check:ci` 通过；正式签名由 GitHub Release 工作流执行。
+- 该命令会依次执行发布元数据校验、数据库迁移校验、单元测试、类型检查、fnpack 下载、构建、包结构校验和 `.fpk` 打包；本地测试包按 `fnos-app-health-records-<package.version>-dev.fpk` 命名，正式签名包不带 `-dev`。
 - `.fnos-build/package/manifest` 中 `version` 与 `package.json` 一致。
 - `.fnos-build/package/manifest` 中 `sub_version` 符合预期。
 - `ICON.PNG`、`ICON_256.PNG`、`ICON_512.PNG` 尺寸正确。
@@ -253,7 +253,7 @@ npm run release:notes
 
 自动化校验与发布：
 
-- GitHub CI 在 push 和 pull request 时执行 `npm run release:ci`；`feat-event` 分支的 push 改由独立 Docker Image 工作流完成校验、服务端/UI 测试、类型检查、性能检查和 Docker 启动检查，不打包 FPK。
+- GitHub CI 在 push 和 pull request 时执行 `npm run check:ci`；`feat-event` 分支的 push 改由独立 Docker Image 工作流完成校验、服务端/UI 测试、类型检查、性能检查和 Docker 启动检查，不打包 FPK。
 - `Docker Image (feat-event)` 仅在当前仓库的 `feat-event` 分支发布双架构镜像，唯一镜像标签取自 `package.json`；发布前后核对 `latest` digest，不增加分支标签，不创建 Git tag 或 GitHub Release。此流程不冻结版本、不递增应用或 schema 版本，部署方式见 [Docker 部署](DOCKER_DEPLOYMENT.md#从-feat-event-分支发布版本镜像)。
 - GitHub Release 在 tag 或手动触发时执行严格发布校验、测试和打包；tag 版本必须与 `package.json` 版本一致。
 - Release notes 会自动读取 `CHANGELOG.md` 当前版本段落、`package.json`、`template.config.json` 和迁移注册表，输出本版本变更、发布摘要（含应用 ID 与目标 schema）、发布产物和 Docker 镜像信息；`releaseNotes.highlights` 仅保留给 `release:info` 检查和发布校验，不再写入 GitHub Release 正文。
