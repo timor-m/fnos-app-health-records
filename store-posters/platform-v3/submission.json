@@ -1,0 +1,37 @@
+{
+  "app": "健康档案",
+  "appId": "app_340c84ad00337d80",
+  "package": "fnos-app-health-records",
+  "version": "0.3.5",
+  "versionId": "ver_f5defac540d11517",
+  "status": "正在审核中，请耐心等待审核结果。",
+  "observedAt": "2026-12-02T14:10:32.512Z",
+  "consoleUrl": "https://developer.fnnas.com/console/apps/app_340c84ad00337d80?tab=new-version",
+  "platforms": [
+    "x86",
+    "ARM"
+  ],
+  "bytes": 1765116,
+  "sha256": "8ce4020f386c126341c4b2c870ee83c75ba00054ef3d27aa90327c7574013100",
+  "posters": {
+    "pc": {
+      "count": 5,
+      "width": 1920,
+      "height": 1080
+    },
+    "mobile": {
+      "count": 5,
+      "width": 750,
+      "height": 1624
+    },
+    "tablet": {
+      "count": 5,
+      "width": 1600,
+      "height": 1200
+    }
+  },
+  "reviewNote": "0.3.5 正式版本：\n1. 使用开发者证书签名的 FPK，支持 x86 和 ARM 平台。\n2. 升级 fnpack 至 1.3.3，区分本地免签测试与正式签名发布，提供 SHA-256 校验；清理 OCR 缓存、测试及开发文件。\n3. 补充电脑、手机、平板各 5 张商店海报，截图全部使用虚构演示资料。",
+  "autoOfficialBeta": true,
+  "developer": "timor-m",
+  "release": "https://github.com/timor-m/fnos-app-health-records/releases/tag/v0.3.5"
+}

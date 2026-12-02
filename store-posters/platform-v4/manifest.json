@@ -1,0 +1,112 @@
+{
+  "app": "健康档案",
+  "version": "0.3.5",
+  "brandFont": "STSongti-SC-Bold",
+  "assets": [
+    {
+      "file": "pc/01-overview.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 954749,
+      "sha256": "ff55a1ab7201beb188b29a509ab2a235011ad4d2e43f1ad9bd06e7c3b4800d22"
+    },
+    {
+      "file": "pc/02-records.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 931358,
+      "sha256": "a701c36f5a6fad9a9fc893733dba72c2dcec205596160440d81fe7e9bc560a44"
+    },
+    {
+      "file": "pc/03-report-detail.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 1028886,
+      "sha256": "2eeb60b2a097cd5815d72929dd90d2aebf848d4492233da4ee0c9b938376ca95"
+    },
+    {
+      "file": "pc/04-trends.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 983864,
+      "sha256": "51dde56468fa005fb5198ea4599190c3ecbae5b11b4b86445001c79a20cff9eb"
+    },
+    {
+      "file": "pc/05-health-process.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 914740,
+      "sha256": "5558621dd666ed06f4228518e14d5e88c38c74dd3819149f46804fc2d85deb83"
+    },
+    {
+      "file": "mobile/01-overview.png",
+      "width": 750,
+      "height": 1624,
+      "bytes": 698702,
+      "sha256": "acf876d377c080b554c2d868810cb744173e61887f3976b891d3e28aee1f31e9"
+    },
+    {
+      "file": "mobile/02-records.png",
+      "width": 750,
+      "height": 1624,
+      "bytes": 699780,
+      "sha256": "5925bd9427b02bea830b3e5eec513f71e7fba1351ed8b7671c68e436920885ab"
+    },
+    {
+      "file": "mobile/03-report-detail.png",
+      "width": 750,
+      "height": 1624,
+      "bytes": 676580,
+      "sha256": "9e253ed76fa509cf1e99cdedd0e5de67dd4a97197422e3343525f91f99d4c2db"
+    },
+    {
+      "file": "mobile/04-trends.png",
+      "width": 750,
+      "height": 1624,
+      "bytes": 720681,
+      "sha256": "9d7aac246ae4b08dfc258cf4ed7baff39497d9e91bcd348580455a7e3dbfbabd"
+    },
+    {
+      "file": "mobile/05-health-process.png",
+      "width": 750,
+      "height": 1624,
+      "bytes": 675115,
+      "sha256": "9455d9254948ce30207107db78b880e13aea8300bc5a7a806f3a9a1f55cfc913"
+    },
+    {
+      "file": "tablet/01-overview.png",
+      "width": 1600,
+      "height": 1200,
+      "bytes": 754064,
+      "sha256": "80bbe6ddcf4588d55a33a997e3ec818302626b43a9d3bb77eb77285bf309e7d9"
+    },
+    {
+      "file": "tablet/02-records.png",
+      "width": 1600,
+      "height": 1200,
+      "bytes": 737669,
+      "sha256": "6580f658c30cb2dd0327ce71b016254201c9f8fc3cdbc01f30dcb0ae404a8015"
+    },
+    {
+      "file": "tablet/03-report-detail.png",
+      "width": 1600,
+      "height": 1200,
+      "bytes": 804552,
+      "sha256": "a2376a9a89c75e02d583d62ff1c69b0725897de8024c906e9604fae4706bbffc"
+    },
+    {
+      "file": "tablet/04-trends.png",
+      "width": 1600,
+      "height": 1200,
+      "bytes": 773077,
+      "sha256": "7344d709962cd7267943c680223776f356453b933e473d23d2ba9786fa53904d"
+    },
+    {
+      "file": "tablet/05-health-process.png",
+      "width": 1600,
+      "height": 1200,
+      "bytes": 725666,
+      "sha256": "7d6ff2a2e5d369a5e4ef35ef61add3264e399852359f714402b5ec9fdc463de8"
+    }
+  ]
+}

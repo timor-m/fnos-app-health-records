@@ -1,0 +1,125 @@
+{
+  "app": "健康档案",
+  "appId": "app_340c84ad00337d80",
+  "version": "0.3.5",
+  "versionId": "ver_f5defac540d11517",
+  "status": "正在审核中，请耐心等待审核结果。",
+  "observedAt": "2026-12-02T14:33:52.761Z",
+  "action": "撤销审核，三端全部替换为 platform-v5 浅色大截图海报后重新提交",
+  "posters": {
+    "pc": [
+      {
+        "alt": "zh-CN 商店截图 1",
+        "complete": true,
+        "height": 1080,
+        "src": "https://developer.fnnas.com/console/api/v1/posters/af2db7fdbaee7b064ccbd8ed05bda88e.png",
+        "width": 1920
+      },
+      {
+        "alt": "zh-CN 商店截图 2",
+        "complete": true,
+        "height": 1080,
+        "src": "https://developer.fnnas.com/console/api/v1/posters/bf9f31a9c80360409e314e9d611d1577.png",
+        "width": 1920
+      },
+      {
+        "alt": "zh-CN 商店截图 3",
+        "complete": true,
+        "height": 1080,
+        "src": "https://developer.fnnas.com/console/api/v1/posters/3181a9c7064dde893e5f4af8c55f440c.png",
+        "width": 1920
+      },
+      {
+        "alt": "zh-CN 商店截图 4",
+        "complete": true,
+        "height": 1080,
+        "src": "https://developer.fnnas.com/console/api/v1/posters/c6795b9d75169db63d33460df876532b.png",
+        "width": 1920
+      },
+      {
+        "alt": "zh-CN 商店截图 5",
+        "complete": true,
+        "height": 1080,
+        "src": "https://developer.fnnas.com/console/api/v1/posters/773d006299e3315b29bad47cb9e254d0.png",
+        "width": 1920
+      }
+    ],
+    "mobile": [
+      {
+        "alt": "zh-CN 商店截图 1",
+        "complete": true,
+        "height": 1624,
+        "src": "https://developer.fnnas.com/console/api/v1/posters/a8c41c68249f0c66805cf24d431c1ac7.png",
+        "width": 750
+      },
+      {
+        "alt": "zh-CN 商店截图 2",
+        "complete": true,
+        "height": 1624,
+        "src": "https://developer.fnnas.com/console/api/v1/posters/08dc3f180f92fd774b2930b079502edc.png",
+        "width": 750
+      },
+      {
+        "alt": "zh-CN 商店截图 3",
+        "complete": true,
+        "height": 1624,
+        "src": "https://developer.fnnas.com/console/api/v1/posters/35ad81d8a76b0e423a3da4300f37b0e5.png",
+        "width": 750
+      },
+      {
+        "alt": "zh-CN 商店截图 4",
+        "complete": true,
+        "height": 1624,
+        "src": "https://developer.fnnas.com/console/api/v1/posters/470963553bb024d840afcd513fb022dd.png",
+        "width": 750
+      },
+      {
+        "alt": "zh-CN 商店截图 5",
+        "complete": true,
+        "height": 1624,
+        "src": "https://developer.fnnas.com/console/api/v1/posters/9ab0a1ccb89404a14405436bb41c4f6b.png",
+        "width": 750
+      }
+    ],
+    "tablet": [
+      {
+        "alt": "zh-CN 商店截图 1",
+        "complete": true,
+        "height": 1200,
+        "src": "https://developer.fnnas.com/console/api/v1/posters/8533652e21fae263fafe13d566b4efca.png",
+        "width": 1600
+      },
+      {
+        "alt": "zh-CN 商店截图 2",
+        "complete": true,
+        "height": 1200,
+        "src": "https://developer.fnnas.com/console/api/v1/posters/b2da5997972ab3d14020b90c25789498.png",
+        "width": 1600
+      },
+      {
+        "alt": "zh-CN 商店截图 3",
+        "complete": true,
+        "height": 1200,
+        "src": "https://developer.fnnas.com/console/api/v1/posters/a77ce029cb20a6a49a96a3b93d8dda1a.png",
+        "width": 1600
+      },
+      {
+        "alt": "zh-CN 商店截图 4",
+        "complete": true,
+        "height": 1200,
+        "src": "https://developer.fnnas.com/console/api/v1/posters/53ac7463b38339cd02dbcfcfbcd85d16.png",
+        "width": 1600
+      },
+      {
+        "alt": "zh-CN 商店截图 5",
+        "complete": true,
+        "height": 1200,
+        "src": "https://developer.fnnas.com/console/api/v1/posters/3548500b8d9435c406490921059f997a.png",
+        "width": 1600
+      }
+    ]
+  },
+  "packageUnchanged": true,
+  "autoOfficialBeta": true,
+  "consoleUrl": "https://developer.fnnas.com/console/apps/app_340c84ad00337d80?tab=new-version"
+}

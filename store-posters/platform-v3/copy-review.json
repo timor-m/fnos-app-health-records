@@ -1,0 +1,65 @@
+[
+  {
+    "file": "pc/01-overview.png",
+    "missing": []
+  },
+  {
+    "file": "pc/02-records.png",
+    "missing": []
+  },
+  {
+    "file": "pc/03-report-detail.png",
+    "missing": []
+  },
+  {
+    "file": "pc/04-trends.png",
+    "missing": []
+  },
+  {
+    "file": "pc/05-health-process.png",
+    "missing": []
+  },
+  {
+    "file": "mobile/01-overview.png",
+    "missing": []
+  },
+  {
+    "file": "mobile/02-records.png",
+    "missing": []
+  },
+  {
+    "file": "mobile/03-report-detail.png",
+    "missing": [
+      "AI 辅助整理，指标与原件相互核对"
+    ],
+    "visualReview": "正文与 render.swift 一致；AI 字母被 OCR 误判，人工查看已确认。"
+  },
+  {
+    "file": "mobile/04-trends.png",
+    "missing": []
+  },
+  {
+    "file": "mobile/05-health-process.png",
+    "missing": []
+  },
+  {
+    "file": "tablet/01-overview.png",
+    "missing": []
+  },
+  {
+    "file": "tablet/02-records.png",
+    "missing": []
+  },
+  {
+    "file": "tablet/03-report-detail.png",
+    "missing": []
+  },
+  {
+    "file": "tablet/04-trends.png",
+    "missing": []
+  },
+  {
+    "file": "tablet/05-health-process.png",
+    "missing": []
+  }
+]

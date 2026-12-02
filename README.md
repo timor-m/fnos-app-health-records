@@ -29,35 +29,31 @@
 - **备份与恢复保护**：完整备份带上档案、原件和配置，通过文件校验检查完整性，恢复前再自动留一份安全备份；误删记录可在回收站保留期内找回。
 ## 应用截图
 
-截图使用脱敏模拟数据，仅用于展示界面和操作流程。
+截图全部使用虚构演示资料，来自应用真实页面。PC 1600 × 1000，手机 430 × 932。
+完整原图与复现方法见 [截图素材说明](./snapshot/README.md)。
 
 ### PC 端
 
-![PC 概览](./snapshot/pc-01-overview.png)
+![PC 健康概览](./snapshot/pc/01-overview.jpg)
 
-![PC 报告详情](./snapshot/pc-02-records-detail.png)
+![PC 分类记录](./snapshot/pc/02-records.jpg)
 
-![PC 指标趋势](./snapshot/pc-03-trends.png)
+![PC 报告解析](./snapshot/pc/03-report-detail.jpg)
 
-![PC 上传报告](./snapshot/pc-04-upload.png)
+![PC 指标趋势](./snapshot/pc/04-trends.jpg)
 
-### 触屏端
+![PC 健康历程](./snapshot/pc/05-health-process.jpg)
+
+### 手机端
 
 <table>
-  <tr>
-    <td align="center">
-      <img src="./snapshot/touch-01-overview.png" alt="触屏概览" width="280"><br>
-      触屏概览
-    </td>
-    <td align="center">
-      <img src="./snapshot/touch-09-report-detail.png" alt="触屏报告详情" width="280"><br>
-      触屏报告详情
-    </td>
-    <td align="center">
-      <img src="./snapshot/touch-10-trend-source-image.png" alt="触屏趋势来源原图" width="280"><br>
-      触屏趋势来源原图
-    </td>
-  </tr>
+<tr>
+<td align="center"><img src="./snapshot/mobile/01-overview.jpg" alt="手机健康概览" width="210"><br>健康概览</td>
+<td align="center"><img src="./snapshot/mobile/02-records.jpg" alt="手机分类记录" width="210"><br>分类记录</td>
+<td align="center"><img src="./snapshot/mobile/03-report-detail.jpg" alt="手机报告解析" width="210"><br>报告解析</td>
+<td align="center"><img src="./snapshot/mobile/04-trends.jpg" alt="手机指标趋势" width="210"><br>指标趋势</td>
+<td align="center"><img src="./snapshot/mobile/05-health-process.jpg" alt="手机健康历程" width="210"><br>健康历程</td>
+</tr>
 </table>
 
 ## 部署方式
@@ -139,4 +135,4 @@ scripts/                     开发、校验、构建和发布脚本
 docs/                        用户、开发和运维文档
 ```
 
-本地免签测试与 GitHub Actions 正式签名发布见 [FPK 签名说明](docs/FPK_SIGNING.md)。
+本地免签与 GitHub Actions 正式签名的命令、产物命名及 Secrets 配置见 [FPK 签名说明](docs/FPK_SIGNING.md)。
