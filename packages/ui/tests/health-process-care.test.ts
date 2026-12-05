@@ -169,3 +169,9 @@ it('ignores a late summary response after switching members',async()=>{
  await wrapper.get('[aria-haspopup="dialog"]').trigger('click');await flushPromises();app.selectedMemberId.value='other';await flushPromises();finish({...sample(),summaryText:'合成过期摘要'});await flushPromises();
  expect(document.body.textContent).not.toContain('合成过期摘要');expect(document.querySelector('.process-doctor-summary-modal')).toBeNull();
 });
+
+it('uses the merged visit-material entry without exposing a second doctor-summary dialog',async()=>{
+ await start();await wrapper.setProps({showDoctorSummary:false});
+ expect(wrapper.text()).toContain('快速记录');expect(wrapper.text()).not.toContain('给医生看');expect(wrapper.findComponent({name:'ProcessDoctorSummaryModal'}).exists()).toBe(false);
+ app.selectedMember.value.permission='viewer';await flushPromises();expect(wrapper.find('.process-care-actions').exists()).toBe(false);expect(wrapper.find('.process-temperature').exists()).toBe(true);
+});

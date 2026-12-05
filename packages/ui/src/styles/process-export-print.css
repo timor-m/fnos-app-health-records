@@ -1,0 +1,50 @@
+@page {
+ size: A4 portrait;
+ margin: 16mm 12mm 14mm;
+ @top-left {
+  content: "健康档案";
+  background-repeat: no-repeat;
+  background-position: left center;
+  background-size: 7mm 7mm;
+  padding-left: 9mm;
+  font: bold 10pt Arial,"PingFang SC","Microsoft YaHei",sans-serif;
+  color: #333;
+  vertical-align: middle;
+  border-bottom: .3pt solid #ccc;
+ }
+ @top-right {
+  font: 9pt Arial,"PingFang SC","Microsoft YaHei",sans-serif;
+  color: #555;
+  text-align: right;
+  vertical-align: middle;
+  max-width: 130mm;
+  border-bottom: .3pt solid #ccc;
+ }
+ @bottom-center {
+  content: "第 " counter(page) " 页 / 共 " counter(pages) " 页";
+  font: 9pt Arial,"PingFang SC","Microsoft YaHei",sans-serif;
+  color: #666;
+  vertical-align: middle;
+ }
+}
+*{box-sizing:border-box}html{color-scheme:light}body{margin:0;color:#202020;background:#fff;font:10pt/1.45 Arial,"PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}.export-document{display:block;width:100%;padding:0;border:0;box-shadow:none;background:#fff}h2{font-size:16pt;margin:0 0 6pt}h3{font-size:13pt;margin:12pt 0 6pt;break-after:avoid}h4{font-size:11pt;margin:8pt 0 5pt;break-after:avoid}p{margin:4pt 0}small,.muted,dt{color:#555;font-size:9pt}a{color:inherit;text-decoration:none}.export-document>section{margin-top:10pt;padding-top:8pt;border-top:1px solid #ccc}.export-background{display:grid;grid-template-columns:1fr 1fr;gap:8pt 16pt;margin:0}.export-background dd{margin:0;white-space:pre-wrap}.export-background>div{break-inside:avoid}.export-summary small{display:block}.export-notice{padding:6pt 8pt;border:1px solid #aaa;margin-top:10pt;font-size:9pt}.export-table-scroll{overflow:visible;margin:8pt 0;border:0;break-inside:auto}table{border-collapse:collapse;table-layout:fixed;width:100%;font-size:9pt}thead{display:table-header-group}tfoot{display:table-footer-group}th,td{min-width:0!important;max-width:none!important;position:static!important;width:auto;padding:4pt 5pt;border:1px solid #aaa;text-align:left;vertical-align:top;overflow-wrap:anywhere}th:first-child{width:24%}thead th{background:#f2f2f2}tr{break-inside:avoid}td small{display:block}th p{font-size:8pt;color:#555;margin:1pt 0}td p{margin:1pt 0}.export-review-marker{font-size:7pt;line-height:0;margin-left:2pt}.export-charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4mm;align-items:start}.export-charts>h3,.export-charts>p{grid-column:1/-1}.export-chart{padding:3pt;border:1px solid #bbb;break-inside:avoid;margin:0 0 5pt}.export-chart svg{display:block;width:100%;height:auto;color:#222}.export-chart ul{display:flex;flex-wrap:wrap;gap:3pt 12pt;padding:0;list-style:none;font-size:9pt}.export-narrative{white-space:pre-wrap}.export-report{margin-top:10pt}.export-report>section{break-inside:auto}.export-report strong{break-after:avoid}.export-records ul{list-style:none;padding:0}.export-records li{margin:7pt 0;break-inside:avoid}.export-source-directory{font-size:9pt}.export-source-directory ol{padding-left:20pt;column-count:2;column-gap:8mm}.export-source-directory li{margin:3pt 0;break-inside:avoid}.export-source-number{font-size:9pt;white-space:nowrap}.export-print-note{font-size:8pt;color:#555;margin:5pt 0;break-inside:avoid}
+
+.export-detail+.export-detail{margin-top:10pt;padding-top:6pt;border-top:1px solid #ccc}.export-detail-fields{display:grid;grid-template-columns:1fr 1fr;gap:4pt 12pt;margin:6pt 0}.export-detail-fields>div{break-inside:avoid}.export-detail-fields dd{margin:0;white-space:pre-wrap}.export-event-table th:first-child{width:21%}.export-event-table th:nth-child(2){width:20%}.export-event-table th:last-child{width:59%}.export-event-table td p{white-space:pre-wrap}.export-field-label{font-size:8pt;color:#555}
+
+.process-export-chart svg{display:block;width:100%;height:auto;max-height:32mm;color:#222}.process-export-chart text{fill:#333;font-family:Arial,"PingFang SC","Microsoft YaHei",sans-serif;font-size:16px}.process-export-chart .value-tick line{stroke:#bbb;stroke-width:.7;stroke-dasharray:3 3}.process-export-chart .date-tick line,.process-export-chart .axis-line{stroke:#666;stroke-width:1;fill:none}.process-export-chart .data-line{fill:none;stroke:#222;stroke-width:2}.process-export-chart .data-node{fill:#222}.chart-scale-note{font-size:8pt;color:#555;margin:3pt 0}
+
+.export-chart-results summary{display:none}.export-chart-context{font-size:8pt;color:#555;margin:2pt 0}
+
+.visit-summary-heading h3{margin-top:0}.visit-summary-line{margin:5pt 0;white-space:pre-wrap}.visit-summary-note{font-size:8pt;color:#555}.visit-summary-actions,.visit-background-edit,.visit-summary-status{display:none}
+
+.visit-summary-sections{margin:8pt 0 0}.visit-summary-item{padding:5pt 0}.visit-summary-item+.visit-summary-item{border-top:1px solid #ddd}.visit-summary-item dt{font-size:10pt;font-weight:700;color:#222;margin-bottom:2pt;break-after:avoid}.visit-summary-item dd{font-size:10pt;font-weight:400;line-height:1.5;margin:0;color:#333;white-space:pre-wrap}.export-visit-summary .export-background dt{font-weight:700;color:#444}.export-visit-summary .export-background>div:first-child{grid-column:1/-1}
+
+.export-member-info{display:flex;flex-wrap:wrap;gap:5pt 20pt;margin:7pt 0 9pt;padding:5pt 0;border-bottom:1px solid #ccc;break-inside:avoid}.export-member-info>div{display:flex;align-items:baseline;gap:5pt}.export-member-info dt{font-size:9pt;color:#555}.export-member-info dd{font-size:11pt;font-weight:700;margin:0;color:#222}
+
+.export-chart h4{margin:0 0 3pt}.export-chart ul{margin:3pt 0 0}
+
+.process-export-chart .data-value{font-weight:600;paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round}.export-chart-sources{display:flex;flex-wrap:wrap;gap:1pt 6pt;font-size:8pt;line-height:1.2;margin-top:1pt}
+
+.export-charts>.export-chart{min-width:0;margin:0}.export-charts>h3{margin-bottom:0}
+
+.export-event-start{display:inline;font-size:9pt;font-weight:400;color:#555;margin-left:8pt}.export-detail>h4{break-after:avoid}.export-chart-sources{display:none}

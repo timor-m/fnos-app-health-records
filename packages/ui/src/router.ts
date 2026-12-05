@@ -44,6 +44,7 @@ const router = createRouter({
     { path: "/events", component: HealthEventsPage, meta: { title: "记录", subtitle: "报告、影像、症状、监测、用药与接种" } },
     { path: "/events/detail/:kind/:id", component: HealthRecordDetailPage, meta: { title: "记录详情" } },
     { path: "/health-processes", component: HealthProcessesPage, meta: { title: "健康历程" } },
+    {path:"/health-processes/:id/export",component:()=>import("./pages/HealthProcessExportPage.vue"),meta:{title:"就诊资料"}},
     { path: "/health-processes/:id", component: HealthProcessDetailPage, meta: { title: "健康历程" } },
     { path: "/add/vaccination", component: NewVaccinationPage, meta: { title: "填写接种" } },
     { path: "/add/symptom", component: NewSymptomPage, meta: { title: "记录症状" } },

@@ -15,7 +15,7 @@ const router = useRouter();
   <header class="subpage-header">
     <button class="subpage-back" type="button" :aria-label="props.backLabel" @click="router.push(props.backTo)"><ChevronLeft :size="20" /></button>
     <HealthCategoryIcon v-if="category" :category="category" :size="28" />
-    <div><h2>{{ title }}</h2><p v-if="description">{{ description }}</p></div>
+    <div><h2>{{ title }}<slot name="title-suffix" /></h2><p v-if="description">{{ description }}</p></div>
     <slot />
   </header>
 </template>

@@ -34,25 +34,25 @@
 
 ### PC 端
 
-![PC 健康概览](./store-posters/platform-v5/pc/01-overview.png)
+![PC 健康概览](./snapshots/pc/01-overview.png)
 
-![PC 分类记录](./store-posters/platform-v5/pc/02-records.png)
+![PC 分类记录](./snapshots/pc/02-records.png)
 
-![PC 报告解析](./store-posters/platform-v5/pc/03-report-detail.png)
+![PC 报告解析](./snapshots/pc/03-report-detail.png)
 
-![PC 指标趋势](./store-posters/platform-v5/pc/04-trends.png)
+![PC 指标趋势](./snapshots/pc/04-trends.png)
 
-![PC 健康历程](./store-posters/platform-v5/pc/05-health-process.png)
+![PC 健康历程](./snapshots/pc/05-health-process.png)
 
 ### 手机端
 
 <table>
 <tr>
-<td align="center"><img src="./store-posters/platform-v5/mobile/01-overview.png" alt="手机健康概览" width="210"><br>健康概览</td>
-<td align="center"><img src="./store-posters/platform-v5/mobile/02-records.png" alt="手机分类记录" width="210"><br>分类记录</td>
-<td align="center"><img src="./store-posters/platform-v5/mobile/03-report-detail.png" alt="手机报告解析" width="210"><br>报告解析</td>
-<td align="center"><img src="./store-posters/platform-v5/mobile/04-trends.png" alt="手机指标趋势" width="210"><br>指标趋势</td>
-<td align="center"><img src="./store-posters/platform-v5/mobile/05-health-process.png" alt="手机健康历程" width="210"><br>健康历程</td>
+<td align="center"><img src="./snapshots/mobile/01-overview.png" alt="手机健康概览" width="210"><br>健康概览</td>
+<td align="center"><img src="./snapshots/mobile/02-records.png" alt="手机分类记录" width="210"><br>分类记录</td>
+<td align="center"><img src="./snapshots/mobile/03-report-detail.png" alt="手机报告解析" width="210"><br>报告解析</td>
+<td align="center"><img src="./snapshots/mobile/04-trends.png" alt="手机指标趋势" width="210"><br>指标趋势</td>
+<td align="center"><img src="./snapshots/mobile/05-health-process.png" alt="手机健康历程" width="210"><br>健康历程</td>
 </tr>
 </table>
 

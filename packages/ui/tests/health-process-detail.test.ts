@@ -100,7 +100,7 @@ it('links records directly and follows the surviving process after a merge',asyn
  const call=mocks.request.mock.calls.find(([url,options])=>url==='health-processes/process/records'&&options?.method==='POST')!;expect(JSON.parse(call[1].body)).toMatchObject({records:[{kind:'report',id:'c'}],fingerprint:'original',editToken:'edit-original'});expect(mocks.replace).toHaveBeenCalledWith({path:'/health-processes/merged',query:{returnTo:'/health-processes'}});
 });
 it('viewer can read the same process without editing or model actions',async()=>{
- app.selectedMember.value.permission='viewer';const wrapper=render();await flushPromises();expect(wrapper.text()).toContain('合成健康历程');expect(wrapper.find('.process-tools').exists()).toBe(false);expect(wrapper.find('.process-record-management').exists()).toBe(false);
+ app.selectedMember.value.permission='viewer';const wrapper=render();await flushPromises();expect(wrapper.text()).toContain('合成健康历程');expect(wrapper.get('.process-tools').text()).toBe('就诊资料');expect(wrapper.find('.process-tools button').exists()).toBe(false);expect(wrapper.get('.process-export-entry').attributes('class')).toContain('process-text-action');expect(wrapper.find('.process-record-management').exists()).toBe(false);
 });
 it('member switches discard old content and late replies',async()=>{
  const wrapper=render();await flushPromises();let resolve!:(value:unknown)=>void;mocks.request.mockReturnValueOnce(new Promise(done=>resolve=done));app.selectedMemberId.value='other';await flushPromises();expect(wrapper.text()).not.toContain('合成健康历程');resolve(sample());await flushPromises();expect(wrapper.text()).not.toContain('合成健康历程');expect(wrapper.get('[role="alert"]').text()).toContain('不属于当前成员');
