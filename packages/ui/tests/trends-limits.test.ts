@@ -90,7 +90,7 @@ it('separates the latest result from its unit in the detail popover', async () =
   const item = series(['2', '3']);
   item.latestValue = 3;
   request.mockImplementation(async (path: string, init?: RequestInit) => path === 'trends/snapshot/charts' ? snapshotParts([item], init) : path.startsWith('trends/snapshot?') ? snapshotOverview([item]) : []);
-  const wrapper = mount(TrendsPage, {attachTo: document.body, global: {stubs: {RouterLink: true, TrendGroupFilter: true, TrendGroupManager: true, ReportDetailModal: true, ImageViewer: true}}});
+  const wrapper = mount(TrendsPage, {attachTo: document.body, global: {stubs: {RouterLink: true, TrendGroupFilter: true, TrendGroupManager: true, IndicatorViews: true, ReportDetailModal: true, ImageViewer: true}}});
   try {
     await flushPromises(); await new Promise(resolve => setTimeout(resolve, 45)); await flushPromises();
     vi.stubGlobal('matchMedia', () => ({matches: false, addEventListener() {}, removeEventListener() {}}));

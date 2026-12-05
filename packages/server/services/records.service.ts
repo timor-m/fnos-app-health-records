@@ -5093,6 +5093,7 @@ export function listTrendSeries(user: RequestUser, memberId?: string) {
 }
 
 export type TrendComputationOptions = {
+  observationIds?: string[];
   memberId?: string;
   userId?: string;
   readOnly?: boolean;
@@ -5186,13 +5187,14 @@ export function computeTrendSeries(options: TrendComputationOptions) {
     WHERE COALESCE(NULLIF(TRIM(o.normalized_name), ''), NULLIF(TRIM(o.item_name), '')) IS NOT NULL
       AND r.status <> 'trashed'
       AND r.deleted_at IS NULL
+      ${options.observationIds ? 'AND o.id IN (SELECT value FROM json_each(?))' : ''}
       ${reportType ? 'AND r.report_type = ?' : ''}
       AND (? IS NULL OR r.member_id = ?)
       AND n.quality IN ('high', 'medium', 'low', 'excluded')
     ORDER BY COALESCE(${reportDisplayDateSql}, r.created_at), r.id, o.id
   `,
     )
-    .all(...(userId ? [userId] : []), ...(reportType ? [reportType] : []), memberId || null, memberId || null) as Array<{
+    .all(...(userId ? [userId] : []), ...(options.observationIds ? [JSON.stringify(options.observationIds)] : []), ...(reportType ? [reportType] : []), memberId || null, memberId || null) as Array<{
     observationId: string;
     name: string;
     memberId: string;
@@ -5723,7 +5725,7 @@ export function computeTrendSeries(options: TrendComputationOptions) {
     });
   }
 
-  if ((!reportType || reportType === 'measurement') && memberId && getDatabase().prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='measurement_observations'").get()) {
+  if (!options.observationIds && (!reportType || reportType === 'measurement') && memberId && getDatabase().prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='measurement_observations'").get()) {
     const measurementRows = getDatabase().prepare(`
       SELECT o.id AS observationId, o.canonical_key AS canonicalKey, o.display_name AS displayName,
         o.result_text AS resultText, o.numeric_value AS numericValue, o.unit, o.canonical_value AS canonicalValue,

@@ -1,10 +1,12 @@
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef } from 'vue';
 import { ApiRequestError, request } from '../utils/api';
-import type { TrendPoint, TrendExcludedPoint } from '../types/api';
+import type { TrendPoint, TrendExcludedPoint, TrendSeries } from '../types/api';
 import type { TrendSnapshotItem, TrendSnapshotOverview, TrendSnapshotPage, TrendSnapshotSection, TrendSnapshotStatus, TrendSectionPage } from '../types/trend-snapshot';
+import {resolveTrendGroupKeys} from '../../../shared/trend-groups';
+import {trendCardKey} from '../../../shared/trend-card';
 import type { TrendGroupNode } from '../../../shared/trend-groups';
 
-type Filters = {query:string;group:string;attention:string;reportType?:string};
+type Filters = {query:string;group:string;attention:string;reportType?:string;viewId?:string;indicatorKey?:string};
 const emptyPage = (): TrendSectionPage => ({keys:[],cursor:null,started:false,loading:false,error:''});
 
 /** Owns one member/query/version at a time. Rendering and existing UI remain in the page. */
@@ -127,6 +129,7 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
   async function checkStatus() {
     const target=context();if (!target.memberId || !active) return;
     try {
+      if(filters().viewId){await load(target.memberId,true);return;}
       const next=await fetchData<{version:number|null;status:TrendSnapshotStatus}>(`trends/snapshot/status?memberId=${encodeURIComponent(target.memberId)}`);
       if (!current(target)) return;
       status.value=next.status;
@@ -151,6 +154,35 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
     if (!silent || appliedMember!==memberId) loading.value=true;else filtering.value=true;
     error.value='';
     try {
+      if(filters().viewId){
+        const scoped=await fetchData<{series:TrendSeries[];groups:TrendGroupNode[]}>('indicator-views/'+encodeURIComponent(filters().viewId!)+'?'+new URLSearchParams({scope:'true',...(filters().reportType?{reportType:filters().reportType!}:{})}));
+        if(!active||generation!==sequence||member()!==memberId||queryKey()!==signature)return;
+        const currentFilters=filters();
+        const groupKeys=currentFilters.group?resolveTrendGroupKeys(scoped.groups,[currentFilters.group]):null;
+        const items=scoped.series.filter(item=>(!currentFilters.indicatorKey||item.indicatorKey===currentFilters.indicatorKey)&&(!currentFilters.query||item.name.toLocaleLowerCase().includes(currentFilters.query.toLocaleLowerCase()))
+          && (!groupKeys||groupKeys.has(item.indicatorKey))
+          && (currentFilters.attention==='all'||currentFilters.attention==='attention'&&item.attentionPriority!=='normal'
+            ||currentFilters.attention==='unflagged'&&item.attentionPriority==='normal'||item.attentionLevel===currentFilters.attention))
+          .map(item=>({...item,snapshotKey:JSON.stringify([item.indicatorKey,item.unit]),excludedPointCount:item.excludedPoints.length,chartLoaded:true,detailLoaded:true}));
+        const sectionMap=new Map<string,TrendSnapshotSection>();
+        for(const item of items){
+          const key=item.groupKey;
+          if(!sectionMap.has(key))sectionMap.set(key,{key,name:item.groupName,sortOrder:item.groupOrder,count:0,pointCount:0,abnormalCount:0,subgroups:[]});
+          const section=sectionMap.get(key)!;section.count=new Set(items.filter(entry=>entry.groupKey===key).map(entry=>trendCardKey(entry.indicatorKey,entry.unit))).size;section.pointCount+=item.points.length;
+          if(item.attentionLevel==='abnormal')section.abnormalCount++;
+          const subkey=item.subgroupKey||'laboratory_other';
+          let subgroup=section.subgroups.find(entry=>entry.key===subkey);
+          if(!subgroup){subgroup={key:subkey,name:item.subgroupName||'其他检验',sortOrder:item.subgroupOrder||0,count:0};section.subgroups.push(subgroup);}
+          subgroup.count=new Set(items.filter(entry=>entry.groupKey===key&&(entry.subgroupKey||'laboratory_other')===subkey).map(entry=>trendCardKey(entry.indicatorKey,entry.unit))).size;
+        }
+        series.value=items;sections.value=[...sectionMap.values()].sort((a,b)=>a.sortOrder-b.sortOrder);
+        pages.value=Object.fromEntries(sections.value.map(section=>[section.key,{...emptyPage(),started:true,keys:items.filter(item=>item.groupKey===section.key).map(keyOf)}]));
+        opened.value=new Set(sections.value.map(section=>section.key));groups.value=scoped.groups;
+        version.value=1;status.value='ready';total.value=new Set(items.map(item=>trendCardKey(item.indicatorKey,item.unit))).size;pointCount.value=items.reduce((sum,item)=>sum+item.points.length,0);
+        pinnedCount.value=0;pinnedAbnormalCount.value=0;chartErrors.value={};detailErrors.value={};
+        appliedMember=memberId;appliedQuery=signature;appliedReportType=reportType;
+        schedulePoll();return;
+      }
       const response=await fetchData<TrendSnapshotOverview>(`trends/snapshot?${params(memberId)}`);
       if (!active || disposed || generation!==sequence || member()!==memberId || queryKey()!==signature) return;
       const retain=version.value===response.version && appliedMember===memberId;

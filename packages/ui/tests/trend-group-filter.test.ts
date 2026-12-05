@@ -29,3 +29,24 @@ it('uses current matching counts while preserving older response counts and empt
  expect(wrapper.findAll('button').find(button=>button.text().includes('普通检验'))!.attributes('disabled')).toBeDefined();
  await wrapper.setProps({groups:[{...other,matchCount:undefined}]});expect(wrapper.text()).toContain('2 / 2');
 });
+
+it('lists indicator views inside the shared group selector and search',async()=>{
+ wrapper=mount(Filter,{props:{modelValue:'',groups:[],indicatorViews:[{value:'one',label:'血糖随访'},{value:'two',label:'血脂随访'}]},global:{stubs:{Teleport:true}}});
+ await wrapper.get('button').trigger('click');await flushPromises();
+ await wrapper.findAll('button').find(button=>button.text().startsWith('指标视图'))!.trigger('click');
+ const search=wrapper.get('.trend-group-search input');
+ await search.setValue('血糖');
+ expect(wrapper.text()).toContain('血糖随访');
+ expect(wrapper.text()).not.toContain('血脂随访');
+ await wrapper.findAll('button').find(button=>button.text()==='血糖随访')!.trigger('click');
+ expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['view:one']);
+});
+
+it('provides group and view management actions in the shared selector footer',async()=>{
+ wrapper=mount(Filter,{props:{modelValue:'',groups:[],indicatorViews:[]},global:{stubs:{Teleport:true}}});
+ await wrapper.get('button').trigger('click');await flushPromises();
+ expect(wrapper.text()).toContain('分组管理');
+ expect(wrapper.text()).not.toContain('管理我的分组');
+ await wrapper.findAll('button').find(button=>button.text()==='视图管理')!.trigger('click');
+ expect(wrapper.emitted('manageViews')).toHaveLength(1);
+});

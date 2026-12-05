@@ -151,6 +151,22 @@ function components(user: RequestUser, memberId: string): Component[] {
       for(const key of group){const record=records.get(key)!;if(saved.get(key)?.process_id!==id)db.prepare('UPDATE health_record_process_nodes SET process_id=? WHERE member_id=? AND kind=? AND record_id=?').run(id,memberId,storageRef(record.ref).kind,record.ref.id);}
       output.push({id,records:group.map(key=>records.get(key)!),links:edges.filter(e=>keys.has(processRecordKey(e.source))&&keys.has(processRecordKey(e.target)))});
     }
+    // Move view references only when every original node moved into one live process.
+    // A split retains its original reference for explicit user review.
+    const priorIds = new Set(nodes.map(node=>node.process_id).filter((id):id is string=>Boolean(id)));
+    for (const oldId of priorIds) {
+      if (used.has(oldId) || trashed.has(oldId)) continue;
+      const original = nodes.filter(node=>node.process_id===oldId);
+      const destination = output.find(component=>original.every(node=>component.records.some(record=>
+        processRecordKey(record.ref)===processRecordKey({kind:node.kind,id:node.record_id}))));
+      if (!destination) continue;
+      const views = db.prepare('SELECT view_id FROM indicator_view_processes WHERE process_id=?').all(oldId);
+      for (const view of views) {
+        db.prepare('INSERT OR IGNORE INTO indicator_view_processes(view_id,process_id) VALUES(?,?)').run(view.view_id,destination.id);
+        db.prepare('UPDATE indicator_views SET version=version+1 WHERE id=?').run(view.view_id);
+      }
+      db.prepare('DELETE FROM indicator_view_processes WHERE process_id=?').run(oldId);
+    }
     // Singletons do not appear in the derived collection. Retain their last identity so
     // restoring a link can recover manually edited process metadata.
     return output;

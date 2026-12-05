@@ -18,7 +18,7 @@ const sample=():HealthProcessDetail=>({id:'process',memberId:'member',title:'合
  {ref:{kind:'report',id:'a'},title:'合成检查',date:'2026-01-01',latestDate:'2026-01-01',category:'report',stage:'examination',stageSource:'record',description:null,institution:'合成机构',version:'a'},
  {ref:{kind:'medication',id:'b'},title:'合成用药',date:'2026-01-03',latestDate:'2026-01-03',category:'medication',stage:'medication',stageSource:'record',description:'合成用法',institution:null,version:'b'}]});
 const wrappers:ReturnType<typeof mount>[]=[];
-function render(attach=false){const wrapper=mount(Page,{attachTo:attach?document.body:undefined,global:{stubs:{HealthRecordDetailModal:true,HealthProcessFollowups:true}}});wrappers.push(wrapper);return wrapper;}
+function render(attach=false){const wrapper=mount(Page,{attachTo:attach?document.body:undefined,global:{stubs:{HealthRecordDetailModal:true,HealthProcessFollowups:true,IndicatorViews:true}}});wrappers.push(wrapper);return wrapper;}
 const button=(wrapper:ReturnType<typeof mount>,text:string)=>wrapper.findAll('button').find(b=>b.text()===text)!;
 const timelineViewKey='health-records:process-timeline-view';
 beforeEach(()=>{vi.clearAllMocks();localStorage.removeItem(timelineViewKey);app.selectedMemberId.value='member';app.selectedMember.value={id:'member',permission:'manager'};route.path=route.fullPath='/health-processes/process';route.params.id='process';route.query={};mocks.request.mockResolvedValue(sample());});
@@ -269,4 +269,20 @@ it('starts auxiliary modules beside the primary request and shows the timeline w
  primary(sample());await flushPromises();expect(wrapper.find('.process-stages').exists()).toBe(true);expect(wrapper.get('.process-observations [role=status]').text()).toContain('正在读取');
  activity({processId:'process',memberId:'member',fingerprint:'original',observations:{data:{processId:'process',memberId:'member',items:[],total:0,counts:{symptom:0,temperature:0,intake:0},nextCursor:null}}});await flushPromises();
  expect(wrapper.find('.process-observations').exists()).toBe(false);expect(mocks.request).toHaveBeenCalledTimes(2);
+});
+
+it('includes linked indicator views in the record count and management list',async()=>{
+ const wrapper=render();await flushPromises();
+ const views=wrapper.findAllComponents({name:'IndicatorViews'});
+ expect(views.length).toBeGreaterThan(0);
+ views[0].vm.$emit('loaded',[{id:'view',name:'合成指标组合',version:1,deletedAt:null,processIds:['process'],results:[{id:'one',status:'available',recordedAt:'2026-02-01'}]}]);
+ await flushPromises();
+ expect(wrapper.get('.process-meta').text()).toContain('3 条记录');
+ expect(wrapper.get('.process-stages [data-record-kind="indicator_view"]').text()).toContain('合成指标组合');
+ expect(wrapper.get('.process-stages .process-view-timeline-record').find('svg.indicator-view-icon').exists()).toBe(true);
+ expect(wrapper.get('.process-stages .process-view-timeline-record').element.closest('li')?.querySelector('time')?.textContent).toContain('2026-02-01');
+
+ const management=wrapper.get('.process-record-management');
+ expect(management.text()).toContain('合成指标组合');
+ expect(management.find('button[aria-label="移出历程：合成指标组合"]').exists()).toBe(true);
 });

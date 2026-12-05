@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ReportIndicatorViewDialog from "./ReportIndicatorViewDialog.vue";
+const indicatorViewCreating=ref(false);
 import {hasReferenceGroups} from "../utils/reference-rule-labels";
 import ReferenceRuleSummary from "./ReferenceRuleSummary.vue";
 import {parseReferenceRules} from "../../../shared/reference-rule-parser";
@@ -1011,6 +1013,11 @@ function selectUnreviewed(items=detail.value?.observations||[]) {
   const ids=[...new Set([...reviewedSelection.value,...items.filter(item=>!item.manualReviewed&&!item.manualExcluded).map(item=>item.id)])];
   if(ids.length>500){reviewError.value='每次最多核对 500 项，请按页或分组选择';return;}
   reviewedSelection.value=ids;reviewError.value='';
+}
+async function startIndicatorViewCreation() {
+  if(!detail.value||!canManageReport.value||hasRunningJobs.value||orderEditing.value||!await closeObservationEditor())return;
+  reviewedSelection.value=detail.value.observations.filter(item=>!item.manualExcluded).slice(0,500).map(item=>item.id);
+  indicatorViewCreating.value=true;
 }
 async function startReviewSelection() {
   if(!canManageReport.value||hasRunningJobs.value||orderEditing.value||!await closeObservationEditor())return;
@@ -2208,7 +2215,7 @@ function clearReportViews() {
   allObservationsOpen.value = false;
   observationEditorOpen.value = false;
   orderEditing.value=false;orderSaving.value=false;orderDraft.value={};orderLeave.reset();orderError.value='';
-  reviewSelectionMode.value=false;reviewedSelection.value=[];reviewBusy.value=false;reviewError.value='';
+  indicatorViewCreating.value=false;reviewSelectionMode.value=false;reviewedSelection.value=[];reviewBusy.value=false;reviewError.value='';
   morphologyEditItem.value = null;
   clinicalFactEditor.value = null;
   memberPickerOpen.value = false;
@@ -2444,6 +2451,8 @@ onActivated(() => {
 </script>
 
 <template>
+ <ReportIndicatorViewDialog v-if="indicatorViewCreating&&detail&&canManageReport" :key="reportId" :member-id="detail.memberId" :report-id="reportId" :report-title="detail.title" :report-version="detail.sourceVersion" :observations="detail.observations.filter(item=>reviewedSelection.includes(item.id))" @close="indicatorViewCreating=false" />
+
   <BoneDensityEditor v-if="boneDensityOpen && detail" :report-id="reportId" :source-version="detail.sourceVersion" :pages="detail.pages" @close="closeBoneDensityEditor" @saved="boneDensitySaved"/>
   <ReportCombineDialog v-if="combineOpen && detail" :report="detail" @close="combineOpen=false" @combined="onReportsCombined" />
   <template v-if="!reviewObservationId">
@@ -3104,7 +3113,7 @@ onActivated(() => {
   </template>
   <Teleport to="body">
     <div v-if="(allObservationsOpen && detail) || reviewObservationId" class="modal-backdrop observation-all-backdrop" @click.self="closeAllObservations()">
-      <section class="modal-panel observation-all-modal" :class="{ 'observation-direct-review': reviewObservationId }" role="dialog" aria-modal="true" :aria-label="reviewObservationId ? '核对指标' : '全部结构化指标'" :inert="isAddingObservation || boneDensityOpen || undefined">
+      <section class="modal-panel observation-all-modal" :class="{ 'observation-direct-review': reviewObservationId }" role="dialog" aria-modal="true" :aria-label="reviewObservationId ? '核对指标' : '全部结构化指标'" :inert="isAddingObservation || boneDensityOpen || indicatorViewCreating || undefined">
         <div v-if="reviewObservationId && (!detail || detailError)" class="observation-review-loading">
           <p>{{ detailError || '正在加载目标指标…' }}</p>
           <button class="soft-action-button" type="button" @click="emit('close')">关闭</button>
@@ -3119,6 +3128,7 @@ onActivated(() => {
             </div>
           </div>
           <div class="observation-all-actions">
+            <button v-if="canManageReport && !reviewSelectionMode && !orderEditing" class="soft-action-button observation-create-view-button" type="button" :disabled="hasRunningJobs || jobsLoading || !detail.observations.length" @click="startIndicatorViewCreation"><Plus :size="15" />创建指标视图</button>
             <button v-if="canManageReport && !reviewSelectionMode && !orderEditing" class="soft-action-button" type="button" :disabled="hasRunningJobs || jobsLoading" @click="startReviewSelection">多选核对</button>
             <button v-if="canManageReport" ref="observationAddTrigger" class="soft-action-button observation-add-button" type="button" :disabled="reviewSelectionMode || orderEditing || reviewBusy" @click="openObservationEditor()"><Plus :size="15" />补充指标</button>
             <button class="plain-icon-button" type="button" title="关闭" @click="closeAllObservations"><X :size="18" /></button>
@@ -3135,6 +3145,7 @@ onActivated(() => {
             <span>已选 {{ reviewedSelection.length }} 项</span>
             <button type="button" :disabled="reviewBusy" @click="selectUnreviewed()">选择未核对</button>
             <button type="button" :disabled="reviewBusy" @click="reviewedSelection=[]">清空</button>
+            <button class="observation-create-view-button" type="button" :disabled="reviewBusy||!reviewedSelection.length" @click="indicatorViewCreating=true">创建指标视图</button>
             <button type="button" :disabled="!reviewedSelection.length || reviewBusy || hasRunningJobs" @click="confirmSelectedObservations">{{ reviewBusy?'正在保存…':'确认所选' }}</button>
             <button type="button" :disabled="reviewBusy" @click="reviewSelectionMode=false;reviewedSelection=[];reviewError=''">退出多选</button>
           </div>
@@ -3831,5 +3842,14 @@ onActivated(() => {
   .report-action-row > button { position:relative; height:auto; min-height:32px; padding:5px 8px; gap:5px; font-size:12px; line-height:20px; }
   .report-action-row > button::after { content:''; position:absolute; inset:-6px 0; }
   .report-action-row > button > svg { width:15px; height:15px; flex-shrink:0; }
+}
+</style>
+
+<style scoped>
+.modal-panel.observation-all-modal > header .observation-all-actions > .observation-create-view-button,
+.observation-review-toolbar .observation-create-view-button {
+  background: var(--brand);
+  color: #fff;
+  border-color: var(--brand);
 }
 </style>

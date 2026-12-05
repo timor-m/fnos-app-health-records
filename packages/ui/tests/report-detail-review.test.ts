@@ -899,3 +899,16 @@ it('guards reference drafts when closing all observations by button or backdrop'
   expect(wrapper.find('.observation-all-modal').exists()).toBe(false);
  } finally { wrapper.unmount(); }
 });
+
+it('opens the indicator view creator directly from the all-observations action',async()=>{
+ const wrapper=await mountReview('');
+ try{
+ await wrapper.findAll('button').find(button=>button.text().includes('查看全部'))!.trigger('click');
+ await flushPromises();
+ await wrapper.get('.observation-all-actions .observation-create-view-button').trigger('click');
+ await flushPromises();
+ expect(wrapper.find('[aria-label="创建指标视图"]').exists()).toBe(true);
+ expect(wrapper.get('.observation-all-modal').attributes('inert')).toBeDefined();
+ expect(wrapper.get('.indicator-view-dialog').text()).toContain(observation.itemName);
+ }finally{wrapper.unmount();}
+});

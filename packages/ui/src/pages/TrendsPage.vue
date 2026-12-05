@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import {useScrollLock} from "../composables/useScrollLock";
+import IndicatorViewIcon from "../components/IndicatorViewIcon.vue";
+import IndicatorViews from "../components/IndicatorViews.vue";
 import {trendCardKey} from "../../../shared/trend-card";
 import ReportDetail from "../components/ReportDetail.vue";
 import {parseMeasurementSeriesKey} from "../../../shared/measurement-trend-identity";
@@ -13,6 +16,7 @@ import {
   ChevronRight,
   CircleAlert,
   FileText,
+  FolderTree,
   History,
   LoaderCircle,
   Pin,
@@ -49,11 +53,19 @@ import type { TrendSnapshotItem } from "../types/trend-snapshot";
 import { useToast } from "../composables/useToast";
 import type { IndicatorNormalizationMetrics, OcrPageDetail, TrendExcludedPoint, TrendPoint, TrendSeries, TrendValueScale } from "../types/api";
 
+const props=defineProps<{embedded?:boolean;fixedViewId?:string;focusedIndicatorKey?:string}>();
 const app = useAppContext();
 const route = useRoute();
 const router = useRouter();
-const query = ref("");
+const query = ref(typeof route.query.q === "string" ? route.query.q : "");
+watch(()=>route.query.q,value=>{if(typeof value==="string")query.value=value;});
+const indicatorViewId=ref(props.fixedViewId||"");
+const indicatorViewOptions=ref<Array<{value:string;label:string}>>([{value:"",label:"全部指标视图"}]);
 const groupFilter = ref('');
+const groupSelection=computed({
+ get:()=>indicatorViewId.value?'view:'+indicatorViewId.value:groupFilter.value,
+ set:(value:string)=>{if(value.startsWith('view:')){groupFilter.value='';indicatorViewId.value=value.slice(5);}else{indicatorViewId.value='';groupFilter.value=value;}}
+});
 const reportTypeFilter = ref('all');
 const sourceOptions = [
   {value:'all', label:'全部来源'},
@@ -66,14 +78,20 @@ const sourceOptions = [
   {value:'measurement', label:'日常监测'}
 ];
 const groupManagerOpen = ref(false);
+const viewManagerOpen=ref(false);
+const viewManager=ref<InstanceType<typeof IndicatorViews>|null>(null);
+useScrollLock(viewManagerOpen);
+async function closeViewManager(){if(await viewManager.value?.confirmClose())viewManagerOpen.value=false;}
+
 async function personalGroupChanged(key: string, removed: boolean) {
+  indicatorViewId.value="";
   const next=removed ? (groupFilter.value===key?'':groupFilter.value) : key;
   if(next!==groupFilter.value)groupFilter.value=next;
   else if(app.selectedMemberId.value)await load(app.selectedMemberId.value,true);
 }
 const attentionFilter = ref<"all" | "attention" | "abnormal" | "near_boundary" | "unflagged">("all");
 const snapshots = useTrendSnapshots(() => app.selectedMemberId.value, () => ({
-  query: query.value, group: groupFilter.value, attention: attentionFilter.value,
+  query: query.value, group: groupFilter.value, attention: attentionFilter.value,viewId:indicatorViewId.value,indicatorKey:props.focusedIndicatorKey,
   ...(reportTypeFilter.value === 'all' ? {} : {reportType:reportTypeFilter.value})
 }));
 const {series, groups: groupTree, loading, error: loadError, filtering} = snapshots;
@@ -116,8 +134,19 @@ const previewReportId = ref<string | null>(null);
 const activeDetailKey = ref<string | null>(null);
 const detailMode = ref<"details" | "review">("details");
 const pinPendingKeys = ref(new Set<string>());
-// 仅管理员可见：指标问题池待治理组数，0 表示无待办或非管理员
-const adminIssueCount = ref(0);
+
+const adminIssueCount=ref(0);
+let issueSequence=0;
+watch([()=>app.session.value?.isAdmin,()=>app.selectedMemberId.value,snapshots.version,loading],async([admin,member,version,pending])=>{
+ const token=++issueSequence;adminIssueCount.value=0;
+ if(props.embedded||!admin||!member||!version||pending)return;
+ try{
+ const metrics=await request<IndicatorNormalizationMetrics>('maintenance/indicator-normalization/metrics');
+ if(token===issueSequence)adminIssueCount.value=metrics.totals.issueGroups;
+ }catch{/* The administrative shortcut does not block the trend list. */}
+},{flush:'post'});
+onBeforeUnmount(()=>issueSequence++);
+
 const sourcePreview = ref<{
   point: TrendPoint | TrendExcludedPoint;
   seriesName: string;
@@ -200,7 +229,7 @@ const trendSections = computed<TrendSection[]>(() => snapshots.sections.value.ma
 }));
 
 const hasActiveFilters = computed(() =>
-  Boolean(query.value.trim()) || groupFilter.value.length > 0 || attentionFilter.value !== "all" || reportTypeFilter.value !== "all"
+  Boolean(indicatorViewId.value) || Boolean(query.value.trim()) || groupFilter.value.length > 0 || attentionFilter.value !== "all" || reportTypeFilter.value !== "all"
 );
 
 const trendCountSubtitle = computed(() => snapshots.version.value
@@ -275,14 +304,6 @@ function reloadTrends() {
   const memberId = app.selectedMemberId.value;
   if (!memberId) return;
   load(memberId, true).catch((cause) => console.warn("[health-records] 指标趋势后台刷新失败", cause));
-}
-
-// 问题池接口仅管理员可访问，非管理员直接跳过，避免无谓的 403
-function loadAdminIssueCount() {
-  if (!app.session.value?.isAdmin) return;
-  request<IndicatorNormalizationMetrics>("maintenance/indicator-normalization/metrics")
-    .then((metrics) => { adminIssueCount.value = metrics.totals.issueGroups; })
-    .catch(() => {});
 }
 
 watch(() => app.dataVersion?.value, () => reloadTrends());
@@ -852,11 +873,11 @@ const { pullDistance, refreshing } = usePullRefresh(root, async () => {
 
 let resettingMember=false;
 watch(() => app.selectedMemberId.value, memberId => {
-  excludedReviewTarget.value = null;
+  excludedReviewTarget.value = null;viewManagerOpen.value=false;
   resettingMember=true;
   clearFilterFeedback();
   snapshots.reset();
-  groupFilter.value='';query.value='';attentionFilter.value='all';reportTypeFilter.value='all';
+  indicatorViewId.value=props.fixedViewId||'';groupFilter.value='';query.value=!props.embedded&&typeof route.query.q==='string'?route.query.q:'';attentionFilter.value='all';reportTypeFilter.value='all';
   previewReportId.value=null;closeSourcePage();closeDetails();expandedRecordKeys.value=[];
   void nextTick(()=>{
     resettingMember=false;
@@ -864,7 +885,7 @@ watch(() => app.selectedMemberId.value, memberId => {
   });
 }, {immediate:true});
 
-watch([query,groupFilter,attentionFilter,reportTypeFilter], () => {
+watch([query,groupFilter,attentionFilter,reportTypeFilter,indicatorViewId], () => {
   if(resettingMember)return;
   expandedRecordKeys.value=[];
   closeDetails();
@@ -887,15 +908,10 @@ watch([query,groupFilter,attentionFilter,reportTypeFilter], () => {
     finally {if(sequence===filterSequence)filterMaskVisible.value=false;}
   },250);
 });
-let metricsVersion: number|null = null;
-watch([() => app.session.value?.isAdmin, snapshots.version, loading], ([admin,version,pending]) => {
-  if(!admin){adminIssueCount.value=0;metricsVersion=null;}
-  if(admin && version && !pending && metricsVersion!==version){metricsVersion=version;void nextTick(loadAdminIssueCount);}
-},{flush:'post'});
-
-watch(trendCountSubtitle, (subtitle) => app.setTopbarSubtitle("trends", subtitle), { immediate: true });
+watch(trendCountSubtitle, (subtitle) => {if(!props.embedded)app.setTopbarSubtitle("trends", subtitle);}, { immediate: true });
 
 function activateTopbarSearch() {
+  if(props.embedded)return;
   app.setTopbarSearch({
     key: "trends",
     model: query,
@@ -987,55 +1003,53 @@ onBeforeUnmount(() => {
   viewportObserver?.disconnect();viewportNodes.clear();
   if(viewportFrame!==null)cancelAnimationFrame(viewportFrame);
   window.removeEventListener("scroll",scheduleViewportScan);window.removeEventListener("resize",scheduleViewportScan);
-  app.clearTopbarSubtitle("trends");
-  app.clearTopbarSearch("trends");
+  if(!props.embedded)app.clearTopbarSubtitle("trends");
+  if(!props.embedded)app.clearTopbarSearch("trends");
 });
 onActivated(() => {
   viewportActive=true;
   for(const [element] of viewportNodes)viewportObserver?.observe(element);
   scheduleViewportScan();
-  app.setTopbarSubtitle("trends", trendCountSubtitle.value);
+  if(!props.embedded)app.setTopbarSubtitle("trends", trendCountSubtitle.value);
   activateTopbarSearch();
 });
 onDeactivated(() => {
   excludedReviewTarget.value = null;
   clearFilterFeedback();
   viewportActive=false;viewportObserver?.disconnect();
-  if (!nextRouteUsesTopbarSearch()) app.clearTopbarSearch("trends");
+  if (!nextRouteUsesTopbarSearch()) if(!props.embedded)app.clearTopbarSearch("trends");
 });
 </script>
 
 <template>
-  <section ref="root" class="plain-page">
-    <div class="page-intro"><div><h2>指标趋势</h2><p>{{ trendCountSubtitle || "仅比较相同指标和兼容单位" }}</p></div><span class="page-intro-badge"><ChartNoAxesCombined :size="22" /></span></div>
-    <nav class="trend-view-switch" aria-label="趋势视图">
+  <section ref="root" class="plain-page" :class="{'embedded-view-trends':embedded}">
+    <div v-if="!embedded" class="page-intro"><div><h2>指标趋势</h2><p>{{ trendCountSubtitle || "仅比较相同指标和兼容单位" }}</p></div><div class="trend-intro-actions"><button class="soft-action-button" type="button" @click="groupManagerOpen=true"><FolderTree :size="16" aria-hidden="true"/>分组管理</button><button class="soft-action-button" type="button" @click="viewManagerOpen=true"><IndicatorViewIcon :size="16" aria-hidden="true"/>视图管理</button><span class="page-intro-badge"><ChartNoAxesCombined :size="22" /></span></div></div>
+    <nav v-if="!embedded" class="trend-view-switch" aria-label="趋势视图">
       <RouterLink to="/trends" aria-current="page">指标趋势</RouterLink>
       <RouterLink to="/trends/morphology">形态变化</RouterLink>
     </nav>
     <PullIndicator :distance="pullDistance" :refreshing="refreshing" />
-    <div v-if="loading" class="loading-list"><span v-for="index in 8" :key="index"></span></div>
+    <div v-if="loading" class="loading-list"><span v-for="index in (embedded?1:8)" :key="index"></span></div>
     <p v-else-if="loadError && !snapshots.version.value" class="inline-panel-error">
       {{ loadError }}<button class="error-retry" type="button" @click="retryLoad">重试</button>
     </p>
     <p v-else-if="!snapshots.version.value" class="mini-loading trend-building" role="status">{{ snapshots.status.value === 'retrying' ? '趋势准备暂未完成，正在重试…' : '正在准备趋势数据…' }}<button class="soft-action-button" type="button" @click="retryLoad">刷新状态</button></p>
     <EmptyState v-else-if="!snapshots.total.value && !hasActiveFilters && !loadError" title="暂无可比较指标" description="AI 整理出结构化数值后，这里会展示单次基线值和多次趋势。"><button class="soft-action-button" @click="groupManagerOpen=true">管理我的分组</button></EmptyState>
     <template v-else>
-      <div class="trend-filter-row">
+      <div v-if="!embedded" class="trend-filter-row">
         <label class="search-field trend-search-field page-search-field">
           <Search :size="18" />
           <input v-model="query" placeholder="搜索指标名" />
         </label>
         <FormSelect v-model="reportTypeFilter" class="trend-source-select records-filter-select" :options="sourceOptions" aria-label="报告来源" />
-        <TrendGroupFilter v-model="groupFilter" :groups="groupTree" class="trend-group-select" @manage="groupManagerOpen=true" />
+        <TrendGroupFilter v-model="groupSelection" :groups="groupTree" :indicator-views="indicatorViewOptions" class="trend-group-select" @manage="groupManagerOpen=true" @manage-views="viewManagerOpen=true" />
         <FormSelect v-model="attentionFilter" class="trend-status-select records-filter-select" :options="attentionOptions" aria-label="指标状态" />
       </div>
       <p v-if="loadError" class="inline-panel-error">{{ loadError }}<button class="error-retry" type="button" @click="retryLoad">重试</button></p>
       <p v-if="!filtering && snapshots.status.value !== 'ready'" class="trend-filter-summary" role="status">{{ snapshots.status.value === 'retrying' ? '趋势更新暂未完成，正在重试，当前结果仍可查看。' : '趋势更新中，当前展示上一次完整结果。' }}</p>
       <p v-if="hasActiveFilters && !loadError" class="trend-filter-summary">{{ filterSummary }}</p>
-      <RouterLink v-if="adminIssueCount > 0" class="trend-admin-issue-entry" to="/me/maintenance/indicator-issues">
-        <CircleAlert :size="16" />
-        <span>{{ adminIssueCount }} 组指标可核对或补充标准化</span>
-        <ChevronRight :size="16" />
+      <RouterLink v-if="!embedded&&adminIssueCount>0" class="trend-admin-issue-entry" to="/me/maintenance/indicator-issues">
+        <CircleAlert :size="16"/><span>{{adminIssueCount}} 组指标可核对或补充标准化</span><ChevronRight :size="16"/>
       </RouterLink>
       <EmptyState
         v-if="!snapshots.total.value && !loadError"
@@ -1045,7 +1059,7 @@ onDeactivated(() => {
       <div v-else class="trend-sections">
         <section v-for="section in trendSections" :key="section.key" class="trend-section" :data-trend-anchor="section.key">
           <button
-            class="trend-section-header"
+            v-if="!embedded" class="trend-section-header"
             type="button"
             :aria-expanded="groupExpanded(section)"
             @click="toggleGroup(section)"
@@ -1058,11 +1072,11 @@ onDeactivated(() => {
             </span>
             <ChevronDown :size="19" :class="{ collapsed: !groupExpanded(section) }" />
           </button>
-          <div v-if="groupExpanded(section)" class="trend-section-body">
+          <div v-if="embedded||groupExpanded(section)" class="trend-section-body">
             <p v-if="snapshots.pages.value[section.key]?.error" class="inline-panel-error">{{ snapshots.pages.value[section.key].error }}<button class="error-retry" type="button" @click="snapshots.loadSection(section.key,Boolean(snapshots.pages.value[section.key]?.cursor))">重试</button></p>
             <div v-else-if="!snapshots.pages.value[section.key]?.started" class="trend-group-loading" role="status"><LoaderCircle class="spin-icon" :size="20" aria-hidden="true" /><span>正在读取分组…</span></div>
             <section v-for="cluster in sectionClusters(section)" :key="cluster.key" class="trend-subsection">
-              <h3 v-if="cluster.name && cluster.items.length">{{ cluster.name }}<small>{{ cluster.count ?? cluster.items.length }} 项</small></h3>
+              <h3 v-if="!embedded && cluster.name && cluster.items.length">{{ cluster.name }}<small>{{ cluster.count ?? cluster.items.length }} 项</small></h3>
               <div class="trend-list">
                 <article
                   v-for="item in cluster.items"
@@ -1309,12 +1323,20 @@ onDeactivated(() => {
         <div class="trend-filter-loading" role="status" aria-live="polite"><LoaderCircle class="spin-icon" :size="24" aria-hidden="true" /><span>正在筛选指标…</span></div>
       </div>
     </Teleport>
+    <Teleport to="body"><div v-if="!embedded" v-show="viewManagerOpen" class="modal-backdrop view-manager-backdrop" @click.self="closeViewManager"><section class="modal-panel record-sheet view-manager-modal" role="dialog" aria-modal="true" aria-label="视图管理" @keydown.esc.stop="closeViewManager">
+      <header><h3>视图管理</h3><button type="button" class="plain-icon-button" aria-label="关闭视图管理" @click="closeViewManager">×</button></header>
+      <div class="view-manager-body"><IndicatorViews ref="viewManager" tree-mode trend-filter-only @changed="reloadTrends" @loaded="indicatorViewOptions=[{value:'',label:'全部指标视图'},...$event.filter(view=>!view.deletedAt).map(view=>({value:view.id,label:view.name}))]" /></div>
+    </section></div></Teleport>
     <BackToTop />
     <TrendGroupManager v-if="groupManagerOpen" @close="groupManagerOpen=false" @changed="personalGroupChanged" />
   </section>
 </template>
 
 <style scoped>
+.trend-intro-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.trend-intro-actions>button{display:inline-flex;align-items:center;gap:6px}
+.trend-intro-actions>button :deep(svg){flex-shrink:0}
+
 .trend-group-loading { min-height: 144px; display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--muted); font-size: 14px; }
 .trend-filter-mask { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: color-mix(in srgb, var(--surface) 62%, transparent); }
 .trend-filter-loading { display: flex; align-items: center; gap: 10px; padding: 16px 20px; border-radius: var(--radius-l); background: var(--surface); box-shadow: var(--shadow-s); color: var(--ink); font-size: 14px; }
@@ -1324,4 +1346,14 @@ onDeactivated(() => {
 .trend-load-more { display: flex; justify-content: center; padding: 12px; }
 .trend-next-group-sentinel { height: 1px; pointer-events: none; }
 .trend-building { display: flex; align-items: center; gap: 12px; }
+</style>
+
+<style scoped>
+.embedded-view-trends{padding:0;min-width:0}.embedded-view-trends :deep(.trend-list){grid-template-columns:minmax(0,1fr)}
+.embedded-view-trends :deep(.trend-card){padding:0;border:0;border-radius:0;box-shadow:none;background:transparent}
+.embedded-view-trends :deep(.trend-section-body){padding-bottom:0}
+</style>
+
+<style scoped>
+.view-manager-backdrop{z-index:75}.view-manager-modal{width:min(720px,100%);max-height:88vh;max-height:88dvh;display:flex;flex-direction:column;overflow:hidden}.view-manager-modal>header{display:flex;justify-content:space-between;align-items:center}.view-manager-body{min-height:0;overflow:auto}
 </style>

@@ -4,7 +4,7 @@
 
 ## 当前版本关系
 
-本次发布版本为 **0.3.5**，对应 tag 为 `v0.3.5`，后续开发记入无编号 `Unreleased`。数据库沿用 v19，已有数据库在缺少测量部位、侧别或检查方式字段时先备份，再补齐可空字段。此前未发布包使用 0.3.1，临时安装包曾使用 0.3.0。0.3.2 已合入原 feat-event 的健康记录、症状、用药、接种与健康历程，并保留三角脚注名称兼容及定性指标身份保护。0.3.3 已于 2026-11-22 正式发布，对应 GitHub Release 与 tag 为 `v0.3.3`。O0007、O0008 的配套应用修复已纳入 0.3.2；远程字典使用独立 r28 草案，尚未发布，剩余待确认项不视为已全部修复。
+已发布版本为 **0.3.5**，对应 tag 为 `v0.3.5`。当前开发迭代为 **0.3.6（Unreleased）**。数据库沿用 v19，已有数据库在缺少测量部位、侧别或检查方式字段时先备份，再补齐可空字段。此前未发布包使用 0.3.1，临时安装包曾使用 0.3.0。0.3.2 已合入原 feat-event 的健康记录、症状、用药、接种与健康历程，并保留三角脚注名称兼容及定性指标身份保护。0.3.3 已于 2026-11-22 正式发布，对应 GitHub Release 与 tag 为 `v0.3.3`。O0007、O0008 的配套应用修复已纳入 0.3.2；远程字典使用独立 r28 草案，尚未发布，剩余待确认项不视为已全部修复。
 
 **0.2.19 已封版**，包含报告补合并与撤销、识别失败后的手工补录与归档、校对保存可达性及抗体亚型匹配修复。发布产物以 `v0.2.19` tag、Docker 镜像及 GitHub Release 的实际结果为准；后续开发记入无编号 `Unreleased`，不自动递增下一版本。
 
@@ -25,10 +25,10 @@
 | 项 | 当前值 | 来源 |
 | --- | --- | --- |
 | 应用 ID | `fnos-app-health-records` | `template.config.json` |
-| 应用版本 | `0.3.5` | `package.json` |
-| fnOS manifest 版本 | `0.3.5` | `scripts/prepare-package.mjs` 从 `package.json` 写入 |
-| fnOS sub_version | `0.3.5.0` | `scripts/prepare-package.mjs` 生成 |
-| Docker 镜像版本 | `0.3.5` | GitHub Tag 工作流从 `package.json` 生成 |
+| 应用版本 | `0.3.6` | `package.json` |
+| fnOS manifest 版本 | `0.3.6` | `scripts/prepare-package.mjs` 从 `package.json` 写入 |
+| fnOS sub_version | `0.3.6.0` | `scripts/prepare-package.mjs` 生成 |
+| Docker 镜像版本 | 已发布 `0.3.5`，当前开发 `0.3.6` | GitHub Tag 工作流从 `package.json` 生成 |
 | Docker 镜像仓库 | `docker.io/timorm/fnos-app-health-records` | Docker Hub，可通过 `DOCKERHUB_IMAGE` 覆盖 |
 | 数据库 schema | `v19` | `packages/server/database/migrations.ts` 最后一个迁移版本 |
 | 数据库记录表 | `schema_migrations`、`app_upgrade_history` | 服务端首次启动时初始化或迁移 |

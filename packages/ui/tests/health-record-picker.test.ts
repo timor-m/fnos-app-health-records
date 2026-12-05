@@ -33,3 +33,22 @@ it('follow-up report selection restricts the query and uses replaceable single s
  api.request.mockResolvedValue({items:[entry('first'),entry('second'),entry('rx','medication_document')],nextCursor:null});wrapper=mount(Picker,{props:{memberId:'member',modelValue:[],reportOnly:true,maxSelections:1}});await flushPromises();
  expect(api.request.mock.calls[0][0]).toContain('category=report');expect(wrapper.find('.record-picker-filters').exists()).toBe(false);expect(wrapper.findAll('input[type=radio]')).toHaveLength(2);await wrapper.findAll('input[type=radio]')[0].setValue();await wrapper.setProps({modelValue:[{kind:'report',id:'first'}]});await wrapper.findAll('input[type=radio]')[1].setValue();expect(wrapper.emitted('update:modelValue')!.at(-1)).toEqual([[{kind:'report',id:'second'}]]);
 });
+
+it('uses the existing search and row layout for the indicator view tab',async()=>{
+ vi.useFakeTimers();
+ api.request.mockResolvedValue({items:[entry('report')],nextCursor:null,hasMore:false});
+ const views=[{id:'view',memberId:'member',name:'血糖复查',version:1,deletedAt:null,processIds:[],results:[{id:'one',reportId:'report',reportVersion:1,name:'合成血糖',result:'1',unit:'U/L',status:'available' as const}]}];
+ wrapper=mount(Picker,{props:{memberId:'member',modelValue:[],indicatorViews:views}});
+ await flushPromises();
+ await wrapper.findAll('button').find(button=>button.text()==='指标视图')!.trigger('click');
+ await flushPromises();
+ expect(wrapper.findAll('.record-picker-option strong').map(node=>node.text())).toEqual(['血糖复查']);
+ await wrapper.get('input[type=search]').setValue('不存在');
+ await vi.advanceTimersByTimeAsync(250);await flushPromises();
+ expect(wrapper.findAll('.record-picker-option')).toHaveLength(0);
+ await wrapper.get('input[type=search]').setValue('合成血糖');
+ await vi.advanceTimersByTimeAsync(250);await flushPromises();
+ await wrapper.get('input[type=radio]').setValue(true);
+ expect(wrapper.emitted('selectView')?.at(-1)).toEqual([views[0]]);
+ expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([[]]);
+});

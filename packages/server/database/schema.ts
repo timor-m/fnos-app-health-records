@@ -1,3 +1,4 @@
+import {indicatorViewsSchemaSql} from './indicator-views-draft';
 import {reportCombinationSchemaSql} from './report-combination-draft';
 import {trendSnapshotSchemaSql} from './trend-snapshot-draft';
 import { healthRecordProcessSchemaSql } from './health-record-process-draft';
@@ -611,6 +612,7 @@ ${reportCombinationSchemaSql}
 ${reportExaminationDraftSql}
 ${healthEventDraftSql}
 ${healthProcessSchemaSql}
+${indicatorViewsSchemaSql}
 ${healthWorkflowDraftSql}
 ${healthUploadSchemaSql}
 ${medicationDraftSchemaSql}

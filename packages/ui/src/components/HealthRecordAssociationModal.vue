@@ -1,25 +1,28 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onDeactivated,onMounted,ref,toRef,useId,watch} from 'vue';
 import {Link2,X} from '@lucide/vue';
+import type {IndicatorView} from '../../../shared/indicator-views';
 import HealthRecordPicker from './HealthRecordPicker.vue';
 import type {HealthRecordRef} from '../../../shared/health-record-associations';
 import {useAppContext} from '../composables/useAppContext';
 import {useScrollLock} from '../composables/useScrollLock';
 import {useUnsavedRecord} from '../composables/useUnsavedRecord';
 
-const props=defineProps<{memberId:string;subject?:HealthRecordRef;initialRecords?:HealthRecordRef[];selectionOnly?:boolean;exclude?:HealthRecordRef[];busy:boolean;error?:string;returnFocus?:HTMLElement|null;reportOnly?:boolean;maxSelections?:number;title?:string;hint?:string;confirmText?:string}>();
-const emit=defineEmits<{close:[];confirm:[records:HealthRecordRef[]]}>();
+const props=defineProps<{memberId:string;subject?:HealthRecordRef;initialRecords?:HealthRecordRef[];selectionOnly?:boolean;exclude?:HealthRecordRef[];busy:boolean;error?:string;returnFocus?:HTMLElement|null;reportOnly?:boolean;maxSelections?:number;title?:string;hint?:string;confirmText?:string;indicatorViews?:IndicatorView[]}>();
+const emit=defineEmits<{close:[];confirm:[records:HealthRecordRef[]];confirmView:[view:IndicatorView]}>();
 const app=useAppContext();const selected=ref<HealthRecordRef[]>((props.initialRecords||[]).map(record=>({...record})));const active=ref(true);
+const selectedView=ref<IndicatorView>();
 const titleId=useId();const panel=ref<HTMLElement|null>(null);const backdrop=ref<HTMLElement|null>(null);
 const visible=computed(()=>active.value&&props.memberId===app.selectedMemberId.value&&app.selectedMember.value?.permission==='manager');
 const dialogTitle=computed(()=>props.title||(props.subject||props.selectionOnly?'关联历程':'添加记录'));
-const leave=useUnsavedRecord(()=>JSON.stringify(selected.value),toRef(props,'busy'));
+const leave=useUnsavedRecord(()=>JSON.stringify([selected.value,selectedView.value?.id]),toRef(props,'busy'));
 let returnFocus:HTMLElement|null=null;
 let parentDialog:HTMLElement|null=null;let parentInert=false;let parentHidden:string|null=null;
 async function close(){if(await leave.confirmLeave())emit('close');}
-const confirmAllowed=computed(()=>props.reportOnly?selected.value.length===1:props.selectionOnly||selected.value.length>0);
+const confirmAllowed=computed(()=>Boolean(selectedView.value)||(props.reportOnly?selected.value.length===1:props.selectionOnly||selected.value.length>0));
 function confirm(){if(!visible.value||props.busy||!confirmAllowed.value)return;
  if(props.selectionOnly)leave.reset();
+ if(selectedView.value){emit('confirmView',selectedView.value);return;}
  emit('confirm',selected.value.map(record=>({...record})));
 }
 function restoreParent(){
@@ -62,9 +65,9 @@ onBeforeUnmount(()=>{window.removeEventListener('keydown',keydown);restoreParent
     <header><div><Link2 :size="20" aria-hidden="true"/><h3 :id="titleId">{{dialogTitle}}</h3></div><button class="plain-icon-button association-close" type="button" :aria-label="`关闭${dialogTitle}`" :disabled="busy" @click="close"><X :size="18"/></button></header>
     <form class="association-form" :aria-busy="busy" @submit.prevent.stop="confirm">
      <p class="association-draft-hint">{{hint||(selectionOnly?'选择同一健康事项的相关记录，保存后形成或加入健康历程。':subject?'选择同一健康事项的相关记录，形成或加入健康历程。':'选择要加入当前健康历程的记录。')}}</p>
-     <HealthRecordPicker v-model="selected" class="association-picker" :member-id="memberId" :exclude="[...(subject?[subject]:[]),...(exclude||[])]" :disabled="busy" :report-only="reportOnly" :max-selections="maxSelections"/>
+     <HealthRecordPicker :indicator-views="indicatorViews" :selected-view="selectedView?.id" @select-view="selectedView=$event" v-model="selected" class="association-picker" :member-id="memberId" :exclude="[...(subject?[subject]:[]),...(exclude||[])]" :disabled="busy" :report-only="reportOnly" :max-selections="maxSelections"/>
      <p v-if="error" class="inline-panel-error association-save-error" role="alert">{{error}}</p>
-     <footer class="form-actions record-form-actions association-footer"><button v-if="selected.length" type="button" class="soft-action-button" :disabled="busy" @click="selected=[]">清除选择</button><button type="button" :disabled="busy" @click="close">取消</button><button class="primary-button" type="submit" :disabled="busy||!confirmAllowed">{{busy?'正在保存…':confirmText||'确定'}}</button></footer>
+     <footer class="form-actions record-form-actions association-footer"><button v-if="selected.length||selectedView" type="button" class="soft-action-button" :disabled="busy" @click="selected=[];selectedView=undefined">清除选择</button><button type="button" :disabled="busy" @click="close">取消</button><button class="primary-button" type="submit" :disabled="busy||!confirmAllowed">{{busy?'正在保存…':confirmText||'确定'}}</button></footer>
     </form>
    </section>
   </div>

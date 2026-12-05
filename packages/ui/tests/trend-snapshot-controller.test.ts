@@ -197,3 +197,25 @@ describe('snapshot controller',()=>{
  });
 
 });
+
+it('renders a selected result scope through the normal section and chart model',async()=>{
+ request.mockImplementation(async(path:string)=>path.startsWith('indicator-views/')?{series:[first],groups:[]}:snapshotOverview([first,second,third]));
+ filters.value={query:'',group:'',attention:'all',viewId:'view'} as typeof filters.value;
+ await model.load('member');await flushPromises();
+ expect(model.total.value).toBe(1);
+ expect(model.series.value).toHaveLength(1);
+ expect(model.series.value[0].chartLoaded).toBe(true);
+ expect(model.series.value[0].points).toEqual(first.points);
+ expect(model.sectionItems(first.groupKey)).toHaveLength(1);
+ expect(request.mock.calls.some(([path])=>path.startsWith('indicator-views/view?scope=true'))).toBe(true);
+});
+
+it('keeps the complete member group tree when switching to a result view',async()=>{
+ const groups=[{key:'all-labs',name:'全部检验',indicatorCount:2,configuredIndicatorCount:2,indicatorKeys:[first.indicatorKey,second.indicatorKey],searchText:'全部检验',children:[]},{key:'other',name:'其他分组',indicatorCount:1,configuredIndicatorCount:1,indicatorKeys:[third.indicatorKey],searchText:'其他分组',children:[]}];
+ request.mockImplementation(async(path:string)=>path.startsWith('indicator-views/')?{series:[first],groups}:snapshotOverview([first,second,third],groups));
+ await model.load('member');await flushPromises();
+ filters.value={query:'',group:'',attention:'all',viewId:'view'} as typeof filters.value;
+ await model.load('member');await flushPromises();
+ expect(model.groups.value.map(group=>group.key)).toEqual(['all-labs','other']);
+ expect(model.series.value).toHaveLength(1);
+});

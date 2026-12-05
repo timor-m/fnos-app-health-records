@@ -694,7 +694,7 @@ h1, h2, h3, p, dl, dt, dd { margin: 0; }
 .trend-card.attention.near_boundary { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--amber) 70%, transparent), var(--shadow-s); }
 .trend-card-header { display: grid; grid-template-columns: 40px minmax(0, 1fr) 34px; align-items: center; gap: 12px; }
 .trend-card-header > div { min-width: 0; display: grid; gap: 3px; }
-.trend-title-row { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.trend-card-header > div > .trend-title-row { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
 .trend-card-header strong { min-width: 0; flex: 1 1 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .trend-card-header > div > span { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trend-match-alias { color: var(--brand); font-size: 12px; font-weight: 700; }

@@ -254,3 +254,14 @@ it('keeps the source selector available without showing mixed results if a sourc
   expect(wrapper.find('.trend-card').exists()).toBe(true);
  }finally{wrapper.unmount();}
 });
+
+it('opens existing management dialogs from the desktop page intro',async()=>{
+ request.mockImplementation(async()=>snapshotOverview([sampleTrend(['2'])],tree));
+ const wrapper=render();try{
+ await flushPromises();
+ const buttons=wrapper.findAll('.page-intro .trend-intro-actions button');
+ expect(buttons.map(button=>button.text())).toEqual(['分组管理','视图管理']);
+ await buttons[0].trigger('click');expect(wrapper.findComponent({name:'TrendGroupManager'}).exists()).toBe(true);
+ await buttons[1].trigger('click');expect(wrapper.get('[aria-label="视图管理"]').isVisible()).toBe(true);
+ }finally{wrapper.unmount();}
+});
