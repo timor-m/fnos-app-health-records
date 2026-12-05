@@ -1,7 +1,5 @@
 # 健康档案应用商店海报
 
-当前提交版本：[platform-v5](./platform-v5/README.md)，浅色大截图风格，电脑、手机、平板各 5 张，已替换后重新提交 0.3.5 审核。
+[全部三端海报](../docs/SCREENSHOTS.md) · [下载15张PNG](fnos-app-health-records-store-posters.zip)
 
-[预览全部当前海报](./platform-v5/index.html)
-
-旧版素材和历史提交记录保留在 platform-v3、platform-v4。
+正式图片仅保留在 `platform-v5/pc`、`mobile`、`tablet`，原始应用截图和旧版重复素材已清理。

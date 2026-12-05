@@ -30,29 +30,29 @@
 ## 应用截图
 
 截图全部使用虚构演示资料，来自应用真实页面。PC 1600 × 1000，手机 430 × 932。
-完整原图与复现方法见 [截图素材说明](./snapshot/README.md)。
+[查看全部三端上架海报](docs/SCREENSHOTS.md)
 
 ### PC 端
 
-![PC 健康概览](./snapshot/pc/01-overview.jpg)
+![PC 健康概览](./store-posters/platform-v5/pc/01-overview.png)
 
-![PC 分类记录](./snapshot/pc/02-records.jpg)
+![PC 分类记录](./store-posters/platform-v5/pc/02-records.png)
 
-![PC 报告解析](./snapshot/pc/03-report-detail.jpg)
+![PC 报告解析](./store-posters/platform-v5/pc/03-report-detail.png)
 
-![PC 指标趋势](./snapshot/pc/04-trends.jpg)
+![PC 指标趋势](./store-posters/platform-v5/pc/04-trends.png)
 
-![PC 健康历程](./snapshot/pc/05-health-process.jpg)
+![PC 健康历程](./store-posters/platform-v5/pc/05-health-process.png)
 
 ### 手机端
 
 <table>
 <tr>
-<td align="center"><img src="./snapshot/mobile/01-overview.jpg" alt="手机健康概览" width="210"><br>健康概览</td>
-<td align="center"><img src="./snapshot/mobile/02-records.jpg" alt="手机分类记录" width="210"><br>分类记录</td>
-<td align="center"><img src="./snapshot/mobile/03-report-detail.jpg" alt="手机报告解析" width="210"><br>报告解析</td>
-<td align="center"><img src="./snapshot/mobile/04-trends.jpg" alt="手机指标趋势" width="210"><br>指标趋势</td>
-<td align="center"><img src="./snapshot/mobile/05-health-process.jpg" alt="手机健康历程" width="210"><br>健康历程</td>
+<td align="center"><img src="./store-posters/platform-v5/mobile/01-overview.png" alt="手机健康概览" width="210"><br>健康概览</td>
+<td align="center"><img src="./store-posters/platform-v5/mobile/02-records.png" alt="手机分类记录" width="210"><br>分类记录</td>
+<td align="center"><img src="./store-posters/platform-v5/mobile/03-report-detail.png" alt="手机报告解析" width="210"><br>报告解析</td>
+<td align="center"><img src="./store-posters/platform-v5/mobile/04-trends.png" alt="手机指标趋势" width="210"><br>指标趋势</td>
+<td align="center"><img src="./store-posters/platform-v5/mobile/05-health-process.png" alt="手机健康历程" width="210"><br>健康历程</td>
 </tr>
 </table>
 
@@ -122,7 +122,7 @@ npm run build
 
 交流群可用于安装交流、功能建议和指标字典反馈。应用 BUG 请优先使用上述应用内入口；群聊中只提供反馈编号、脱敏后的错误信息或未命中指标名称，不要发送报告原件、OCR 正文、结果值或成员信息。
 
-<img src="./snapshot/qq-group-qr.jpeg" alt="健康档案 QQ 交流群二维码" width="260">
+<img src="./docs/images/qq-group-qr.jpeg" alt="健康档案 QQ 交流群二维码" width="260">
 
 ## 项目目录
 
