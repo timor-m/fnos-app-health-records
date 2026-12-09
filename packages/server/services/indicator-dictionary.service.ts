@@ -136,7 +136,7 @@ function assertAdministrator(user: RequestUser) {
   }
 }
 
-const protectedAliasQualifiers = /高切|中切|低切|空腹|餐后|随机|卧位|立位|吸气|呼气|左侧|右侧|双侧|直接|间接|总量|定性|定量|绝对值|百分比|百分率|百分数|比例|比率|^[GT]$|^Ig[GMAED]$/i;
+const protectedAliasQualifiers = /高切|中切|低切|空腹|餐后|随机|卧位|立位|吸气|呼气|左侧|右侧|双侧|直接|间接|总量|定性|定量|绝对值|百分比|百分率|百分数|比例|比率|^\d+\s*\/\s*s$|^[GT]$|^Ig[GMAED]$/i;
 
 function compactAlias(value: string) {
   const normalized = value.normalize("NFKC");

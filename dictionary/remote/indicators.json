@@ -2,7 +2,7 @@
   "$schema": "../schemas/indicators.schema.json",
   "formatVersion": 1,
   "layer": "remote",
-  "revision": 31,
+  "revision": 32,
   "indicators": [
     {
       "canonicalKey": "lipid_ldl_hdl_ratio",
@@ -5701,6 +5701,250 @@
         "尿微量白蛋白"
       ],
       "explanation": "尿液中肌酐浓度，独立于血清肌酐、定时尿肌酐排泄量、肌酐清除率和白蛋白或蛋白与肌酐的比值。保留原报告数值与单位，不自行换算或计算比值，不设置统一参考范围。"
+    },
+    {
+      "canonicalKey": "vital_respiratory_rate",
+      "displayName": "呼吸频率",
+      "categoryKey": "general_measurement",
+      "order": 102,
+      "kind": "quantitative",
+      "valueType": "numeric",
+      "specimen": "other",
+      "defaultUnit": "次/分",
+      "unitDimension": "frequency",
+      "aliases": [
+        "呼吸频率",
+        "肺-呼吸频率",
+        "呼吸率"
+      ],
+      "allowedUnits": [
+        "次/分",
+        "次/分钟",
+        "次/min"
+      ],
+      "sectionHints": [
+        "一般检查",
+        "生命体征",
+        "体格检查"
+      ],
+      "referenceRange": {
+        "low": 12,
+        "high": 20,
+        "note": "成人静息呼吸频率通用范围 12~20 次/分"
+      },
+      "explanation": "每分钟呼吸次数，与脉搏、血压同属基础生命体征；不同于肺活量等通气功能测量，也不等同于每分钟通气量。"
+    },
+    {
+      "canonicalKey": "hemorheology_whole_blood_reduced_viscosity_shear_1",
+      "displayName": "全血还原黏度（1/s）",
+      "categoryKey": "laboratory_other",
+      "order": 72,
+      "kind": "quantitative",
+      "valueType": "numeric",
+      "specimen": "whole_blood",
+      "defaultUnit": "mPa·s",
+      "unitDimension": "other",
+      "aliases": [
+        "全血还原黏度1",
+        "全血还原粘度1",
+        "全血还原黏度1(1/S)",
+        "全血还原粘度1(1/S)",
+        "全血H 还原粘度1",
+        "全血H 还原黏度1"
+      ],
+      "allowedUnits": [
+        "mPa·s",
+        "mPa.s",
+        "MPa.s"
+      ],
+      "sectionHints": [
+        "血粘度",
+        "血黏度",
+        "血液流变",
+        "血液流变学",
+        "血流变"
+      ],
+      "explanation": "血液流变检查中明确标注剪切率 1 s⁻¹ 条件的全血还原黏度；剪切条件是指标身份的一部分，不与高切、中切、低切还原黏度或其他剪切率档位合并。"
+    },
+    {
+      "canonicalKey": "hemorheology_whole_blood_reduced_viscosity_shear_3",
+      "displayName": "全血还原黏度（3/s）",
+      "categoryKey": "laboratory_other",
+      "order": 73,
+      "kind": "quantitative",
+      "valueType": "numeric",
+      "specimen": "whole_blood",
+      "defaultUnit": "mPa·s",
+      "unitDimension": "other",
+      "aliases": [
+        "全血还原黏度3",
+        "全血还原粘度3",
+        "全血还原黏度3(1/S)",
+        "全血还原粘度3(1/S)"
+      ],
+      "allowedUnits": [
+        "mPa·s",
+        "mPa.s",
+        "MPa.s"
+      ],
+      "sectionHints": [
+        "血粘度",
+        "血黏度",
+        "血液流变",
+        "血液流变学",
+        "血流变"
+      ],
+      "explanation": "血液流变检查中明确标注剪切率 3 s⁻¹ 条件的全血还原黏度；剪切条件是指标身份的一部分，不与高切、中切、低切还原黏度或其他剪切率档位合并。"
+    },
+    {
+      "canonicalKey": "hemorheology_whole_blood_reduced_viscosity_shear_10",
+      "displayName": "全血还原黏度（10/s）",
+      "categoryKey": "laboratory_other",
+      "order": 74,
+      "kind": "quantitative",
+      "valueType": "numeric",
+      "specimen": "whole_blood",
+      "defaultUnit": "mPa·s",
+      "unitDimension": "other",
+      "aliases": [
+        "全血还原黏度10",
+        "全血还原粘度10",
+        "全血还原黏度10(1/S)",
+        "全血还原粘度10(1/S)"
+      ],
+      "allowedUnits": [
+        "mPa·s",
+        "mPa.s",
+        "MPa.s"
+      ],
+      "sectionHints": [
+        "血粘度",
+        "血黏度",
+        "血液流变",
+        "血液流变学",
+        "血流变"
+      ],
+      "explanation": "血液流变检查中明确标注剪切率 10 s⁻¹ 条件的全血还原黏度；剪切条件是指标身份的一部分，不与高切、中切、低切还原黏度或其他剪切率档位合并。"
+    },
+    {
+      "canonicalKey": "hemorheology_whole_blood_reduced_viscosity_shear_30",
+      "displayName": "全血还原黏度（30/s）",
+      "categoryKey": "laboratory_other",
+      "order": 75,
+      "kind": "quantitative",
+      "valueType": "numeric",
+      "specimen": "whole_blood",
+      "defaultUnit": "mPa·s",
+      "unitDimension": "other",
+      "aliases": [
+        "全血还原黏度30",
+        "全血还原粘度30",
+        "全血还原黏度30(1/S)",
+        "全血还原粘度30(1/S)"
+      ],
+      "allowedUnits": [
+        "mPa·s",
+        "mPa.s",
+        "MPa.s"
+      ],
+      "sectionHints": [
+        "血粘度",
+        "血黏度",
+        "血液流变",
+        "血液流变学",
+        "血流变"
+      ],
+      "explanation": "血液流变检查中明确标注剪切率 30 s⁻¹ 条件的全血还原黏度；剪切条件是指标身份的一部分，不与高切、中切、低切还原黏度或其他剪切率档位合并。"
+    },
+    {
+      "canonicalKey": "hemorheology_whole_blood_reduced_viscosity_shear_50",
+      "displayName": "全血还原黏度（50/s）",
+      "categoryKey": "laboratory_other",
+      "order": 76,
+      "kind": "quantitative",
+      "valueType": "numeric",
+      "specimen": "whole_blood",
+      "defaultUnit": "mPa·s",
+      "unitDimension": "other",
+      "aliases": [
+        "全血还原黏度50",
+        "全血还原粘度50",
+        "全血还原黏度50(1/S)",
+        "全血还原粘度50(1/S)"
+      ],
+      "allowedUnits": [
+        "mPa·s",
+        "mPa.s",
+        "MPa.s"
+      ],
+      "sectionHints": [
+        "血粘度",
+        "血黏度",
+        "血液流变",
+        "血液流变学",
+        "血流变"
+      ],
+      "explanation": "血液流变检查中明确标注剪切率 50 s⁻¹ 条件的全血还原黏度；剪切条件是指标身份的一部分，不与高切、中切、低切还原黏度或其他剪切率档位合并。"
+    },
+    {
+      "canonicalKey": "hemorheology_whole_blood_reduced_viscosity_shear_100",
+      "displayName": "全血还原黏度（100/s）",
+      "categoryKey": "laboratory_other",
+      "order": 77,
+      "kind": "quantitative",
+      "valueType": "numeric",
+      "specimen": "whole_blood",
+      "defaultUnit": "mPa·s",
+      "unitDimension": "other",
+      "aliases": [
+        "全血还原黏度100",
+        "全血还原粘度100",
+        "全血还原黏度100(1/S)",
+        "全血还原粘度100(1/S)"
+      ],
+      "allowedUnits": [
+        "mPa·s",
+        "mPa.s",
+        "MPa.s"
+      ],
+      "sectionHints": [
+        "血粘度",
+        "血黏度",
+        "血液流变",
+        "血液流变学",
+        "血流变"
+      ],
+      "explanation": "血液流变检查中明确标注剪切率 100 s⁻¹ 条件的全血还原黏度；剪切条件是指标身份的一部分，不与高切、中切、低切还原黏度或其他剪切率档位合并。"
+    },
+    {
+      "canonicalKey": "hemorheology_whole_blood_reduced_viscosity_shear_200",
+      "displayName": "全血还原黏度（200/s）",
+      "categoryKey": "laboratory_other",
+      "order": 78,
+      "kind": "quantitative",
+      "valueType": "numeric",
+      "specimen": "whole_blood",
+      "defaultUnit": "mPa·s",
+      "unitDimension": "other",
+      "aliases": [
+        "全血还原黏度200",
+        "全血还原粘度200",
+        "全血还原黏度200(1/S)",
+        "全血还原粘度200(1/S)"
+      ],
+      "allowedUnits": [
+        "mPa·s",
+        "mPa.s",
+        "MPa.s"
+      ],
+      "sectionHints": [
+        "血粘度",
+        "血黏度",
+        "血液流变",
+        "血液流变学",
+        "血流变"
+      ],
+      "explanation": "血液流变检查中明确标注剪切率 200 s⁻¹ 条件的全血还原黏度；剪切条件是指标身份的一部分，不与高切、中切、低切还原黏度或其他剪切率档位合并。"
     }
   ],
   "extensions": [
