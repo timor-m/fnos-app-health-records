@@ -21,7 +21,7 @@ import { linkedObservationUnitQuotes } from "./observation-unit-evidence.service
 import { unitFromResultCell } from "./measurement-units.service";
 
 export function activeIndicatorNormalizationVersion() {
-  return `indicator-normalization-p19-bone-density-sites-${activeIndicatorDictionaryVersion()}`;
+  return `indicator-normalization-p20-item-name-identity-${activeIndicatorDictionaryVersion()}`;
 }
 
 function normalizationVersion() {
@@ -1403,8 +1403,20 @@ function candidateAliases(row: ObservationRow): AliasCandidate[] {
     JOIN indicator_catalog c ON c.id = a.indicator_id
     WHERE a.enabled = 1 AND a.normalized_alias IN (${placeholders})
   `).all(...names) as AliasRow[];
-  return rows.flatMap((alias) => {
-    if (!aliasAppliesToObservation(alias, row)) return [];
+  const applicableRows = rows.filter((alias) => aliasAppliesToObservation(alias, row));
+  const chineseNameKeys = new Set(applicableRows.filter((alias) =>
+    /\p{Script=Han}/u.test(alias.normalizedAlias)
+    && sourceByName.get(alias.normalizedAlias)?.origin === 'item_name'
+  ).map((alias) => alias.canonicalKey));
+  const chineseNames = row.itemName.match(/\p{Script=Han}{2,}/gu) || [];
+  return applicableRows.flatMap((alias) => {
+    if (chineseNameKeys.size && !chineseNameKeys.has(alias.canonicalKey)) return [];
+    if (!chineseNameKeys.size && chineseNames.length) {
+      const labels = `${alias.displayName} ${alias.aliasName}`;
+      const sharesName = chineseNames.some((name) => Array.from({length:name.length - 1}, (_, index) =>
+        name.slice(index, index + 2)).some((part) => labels.includes(part)));
+      if (!sharesName) return [];
+    }
     if (["qus_bone_t_score", "qus_bone_z_score"].includes(alias.canonicalKey)
       && !quantitativeUltrasoundBoneObservationContext(row)) return [];
     const source = sourceByName.get(alias.normalizedAlias)
@@ -1524,7 +1536,10 @@ function normalizeObservationAutomatically(row: ObservationRow): NormalizationRe
       .filter((hint) => !["体检", "检查", "检验"].includes(compactIndicatorKey(hint)));
     const hasSectionHint = textHasAny(context, strongSectionHints);
     let score = 55;
-    const reasons = [`名称命中「${alias.aliasName}」`];
+    const splitCodeMatch = candidate.sourceOrigin === 'item_name'
+      && /\p{Script=Han}/u.test(row.itemName)
+      && !/\p{Script=Han}/u.test(alias.normalizedAlias);
+    const reasons = [splitCodeMatch ? `项目名拆分代码命中「${alias.aliasName}」` : `名称命中「${alias.aliasName}」`];
     if (candidate.sourceOrigin === "ai_normalized_name") {
       score -= 35;
       reasons.push("仅由 AI 预整理名称命中，按低置信度候选处理");
