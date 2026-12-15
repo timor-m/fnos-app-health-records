@@ -2,6 +2,7 @@
 import { computed, onActivated, onDeactivated, onBeforeUnmount, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { BellRing } from '@lucide/vue';
+import MemberProfileCard from '../components/MemberProfileCard.vue';
 import HealthCategoryIcon from '../components/HealthCategoryIcon.vue';
 import EmptyState from '../components/EmptyState.vue';
 import PullIndicator from '../components/PullIndicator.vue';
@@ -73,6 +74,7 @@ const {pullDistance,refreshing}=usePullRefresh(root,async()=>{if(recordOpen.valu
 <template>
  <section ref="root" class="plain-page overview-page">
   <PullIndicator v-if="pullDistance>0||refreshing" :distance="pullDistance" :refreshing="refreshing"/>
+  <MemberProfileCard v-if="app.selectedMember.value&&app.selectedMember.value.id===app.selectedMemberId.value" :member="app.selectedMember.value" />
   <p v-if="error" class="inline-panel-error" role="alert">{{error}}<button class="error-retry" type="button" @click="load">重试</button></p>
   <div v-if="loading&&!overview" class="overview-skeleton" role="status" aria-label="正在加载概览" aria-busy="true">
    <div class="overview-types" aria-hidden="true">

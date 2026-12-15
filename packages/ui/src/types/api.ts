@@ -28,6 +28,8 @@ export type Session = {
 };
 
 export type HealthMember = {
+  notes?: string | null;
+  notesVersion?: string;
   careAllergies?:string|null;careHistory?:string|null;careMedications?:string|null;careBackgroundVersion?:string;
   isSelf: boolean;
   hidden: boolean;

@@ -76,7 +76,7 @@ async function saveBatchPermission() {
     }
   });
 }
-const form = ref({ displayName: "", relationship: "child", birthDate: "", sex: "", bloodTypeAbo: "", bloodTypeRh: "",careAllergies:"",careHistory:"",careMedications:"",careBackgroundVersion:"" });
+const form = ref({ displayName: "", relationship: "child", birthDate: "", sex: "", bloodTypeAbo: "", bloodTypeRh: "",careAllergies:"",careHistory:"",careMedications:"",careBackgroundVersion:"",notes:"",notesVersion:"" });
 const memberLeave=useUnsavedRecord(()=>editorOpen.value?JSON.stringify(form.value):'',saving);let editorGeneration=0,requestedMember='';
 async function closeEditor(){if(await memberLeave.confirmLeave()){editorOpen.value=false;editorGeneration++;memberLeave.reset();}}
 function openRequested(){const id=props.editMemberId;if(!id||id===requestedMember)return;const member=app.allMembers.value.find(m=>m.id===id&&m.permission==='manager');if(member){requestedMember=id;void openEditor(member,true);}}
@@ -124,7 +124,7 @@ function resetForm(member?: HealthMember) {
     birthDate: member?.birthDate || "",
     sex: member?.sex || "",
     bloodTypeAbo: member?.bloodTypeAbo || "",
-    bloodTypeRh: member?.bloodTypeRh || "",careAllergies:member?.careAllergies||"",careHistory:member?.careHistory||"",careMedications:member?.careMedications||"",careBackgroundVersion:member?.careBackgroundVersion||""
+    bloodTypeRh: member?.bloodTypeRh || "",careAllergies:member?.careAllergies||"",careHistory:member?.careHistory||"",careMedications:member?.careMedications||"",careBackgroundVersion:member?.careBackgroundVersion||"",notes:member?.notes||"",notesVersion:member?.notesVersion||""
   };
   error.value = "";
 }
@@ -325,6 +325,7 @@ const permissionOptions = [
         </div>
         <label><span>出生日期</span><DateTimePicker v-model="form.birthDate" :min-year="1900" :max-year="currentYear" aria-label="出生日期" /></label>
         <section class="member-health-background" aria-label="重要健康背景"><h4>重要健康背景（选填）</h4><p>就诊摘要会自动带出。没有或不清楚请明确填写，留空表示未填写。</p><label><span>过敏及不良反应</span><textarea id="member-care-allergies" v-model="form.careAllergies" rows="2" maxlength="2000" placeholder="已知过敏物及具体反应"/></label><label><span>重要病史</span><textarea v-model="form.careHistory" rows="2" maxlength="2000" placeholder="重要既往疾病、手术等"/></label><label><span>长期用药</span><textarea v-model="form.careMedications" rows="2" maxlength="2000" placeholder="药名及用法等；不会修改已有用药记录"/></label></section>
+        <label><span>备注（选填）</span><textarea v-model="form.notes" aria-label="成员备注" rows="3" maxlength="2000" placeholder="填写需要补充说明的信息" /></label>
         <p v-if="error" class="form-error">{{ error }}</p></fieldset></div>
         <div class="form-actions"><button type="button" :disabled="saving" @click="closeEditor">取消</button><button class="primary-button" type="submit" :disabled="saving">{{ saving ? "保存中" : "保存" }}</button></div>
       </form>

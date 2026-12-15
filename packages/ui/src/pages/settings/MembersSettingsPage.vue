@@ -12,7 +12,7 @@ function saved(id:string){if(id===editMember.value&&returnTo.value!=='/me')void 
 
 <template>
   <section class="settings-page">
-    <SubPageHeader :back-to="returnTo" :back-label="returnTo==='/me'?'返回我的':'返回健康历程'" title="家庭成员" description="添加家庭成员并管理自己有权限的成员资料" />
+    <SubPageHeader :back-to="returnTo" :back-label="returnTo==='/me'?'返回我的':returnTo==='/overview'?'返回概览':'返回健康历程'" title="家庭成员" description="添加家庭成员并管理自己有权限的成员资料" />
     <MemberManager :edit-member-id="editMember" @saved="saved"/>
   </section>
 </template>

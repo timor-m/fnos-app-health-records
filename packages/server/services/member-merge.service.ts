@@ -14,9 +14,9 @@ import { rebuildMorphologyTrackingForMember } from './morphology-finding.service
 import { validateHealthWorkflowDatabase } from './health-workflow-integrity.service';
 
 type Grant = {userId:string;permission:'viewer'|'manager';canManageSharing:boolean};
-type Choices = Record<'display_name'|'birth_date'|'sex'|'blood_type_abo'|'blood_type_rh'|'care_allergies'|'care_history'|'care_medications', 'source'|'target'>;
+type Choices = Record<'display_name'|'birth_date'|'sex'|'blood_type_abo'|'blood_type_rh'|'care_allergies'|'care_history'|'care_medications'|'notes', 'source'|'target'>;
 type Input = {sourceId:string;targetId:string;grants:Grant[];choices:Choices;selfUserId:string|null};
-const fields = ['display_name','birth_date','sex','blood_type_abo','blood_type_rh',...doctorBackgroundColumns] as const;
+const fields = ['display_name','birth_date','sex','blood_type_abo','blood_type_rh',...doctorBackgroundColumns,'notes'] as const;
 const simpleTables = ['reports','reminders','app_notifications','institution_trend_projects','report_duplicate_decisions','report_duplicate_history','report_duplicate_operations','upload_receipts'];
 // Historical installations may retain these tables. Move events before reports
 // to satisfy the report/event ownership trigger without dropping any safeguards.
@@ -39,7 +39,7 @@ export function requireMergeAdministrator(user:RequestUser) {
  if (!db.prepare('SELECT id FROM users WHERE id=? AND is_gateway_admin=1').get(user.id) || db.prepare('SELECT 1 FROM identity_recovery_pending WHERE user_id=?').get(user.id) || db.prepare('SELECT 1 FROM local_accounts WHERE user_id=? AND disabled_at IS NOT NULL').get(user.id)) fail(403,'当前账号不可用');
 }
 function member(id:string) {
- const row=getDatabase().prepare(`SELECT id,display_name,birth_date,sex,blood_type_abo,blood_type_rh,care_allergies,care_history,care_medications,created_by,created_at,updated_at FROM health_members WHERE id=? AND deleted_at IS NULL`).get(id);
+ const row=getDatabase().prepare(`SELECT id,display_name,birth_date,sex,blood_type_abo,blood_type_rh,care_allergies,care_history,care_medications,notes,created_by,created_at,updated_at FROM health_members WHERE id=? AND deleted_at IS NULL`).get(id);
  if (!row) fail(409,'所选档案已删除或合并，请重新选择');
  return row;
 }
@@ -101,7 +101,7 @@ function parse(raw:unknown):Input {
  const selfUserId=x.selfUserId===undefined?(selves[0]?.userId??null):x.selfUserId;
  if(selfUserId!==null && (typeof selfUserId!=='string' || !selves.some(a=>a.userId===selfUserId && a.usable))) fail(400,'本人账号无效或不可用，请重新选择');
  if(selfUserId!==null && !x.grants.some(g=>g.userId===selfUserId)) fail(409,'必须保留本人关联账号的访问权限');
- if(x.choices)for(const key of doctorBackgroundColumns)if(x.choices[key]===undefined&&!member(x.sourceId)[key]&&!member(x.targetId)[key])x.choices[key]='target';
+ if(x.choices)for(const key of [...doctorBackgroundColumns,'notes'] as const)if(x.choices[key]===undefined&&!member(x.sourceId)[key]&&!member(x.targetId)[key])x.choices[key]='target';
  if(!x.choices || fields.some(f=>!['source','target'].includes(x.choices[f]))) fail(400,'请确认基本信息保留方式');
  return {sourceId:x.sourceId,targetId:x.targetId,selfUserId,grants:x.grants.map(g=>({userId:g.userId,permission:g.permission,canManageSharing:g.canManageSharing})).sort((a,b)=>a.userId.localeCompare(b.userId)),choices:Object.fromEntries(fields.map(f=>[f,x.choices[f]])) as Choices};
 }

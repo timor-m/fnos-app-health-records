@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS health_members (
   display_name TEXT NOT NULL,
   relationship TEXT NOT NULL DEFAULT 'self',
   care_allergies TEXT, care_history TEXT, care_medications TEXT,
+  notes TEXT,
   birth_date TEXT,
   sex TEXT CHECK (sex IS NULL OR sex IN ('male', 'female', 'unknown')),
   blood_type_abo TEXT CHECK (blood_type_abo IS NULL OR blood_type_abo IN ('A', 'B', 'AB', 'O')),

@@ -1,3 +1,4 @@
+import {memberNotesVersion} from './member-notes';
 import {reportTypes} from '../../shared/health-categories';
 import { getOriginalNarrativeSourceStatus } from './report-original-narrative-refresh.service';
 import type {ReferenceDecision} from "../../shared/reference-rules";
@@ -738,7 +739,7 @@ export function listMembers(user: RequestUser) {
       CASE WHEN ap.self_member_id=hm.id THEN 'self' WHEN hm.created_by=? AND hm.relationship<>'self' THEN hm.relationship ELSE 'shared' END AS relationship,
       ap.self_member_id=hm.id AS isSelf, mup.hidden_at IS NOT NULL AS hidden,
       mp.can_manage_sharing AS canManageSharing, hm.birth_date AS birthDate,
-      hm.care_allergies AS careAllergies,hm.care_history AS careHistory,hm.care_medications AS careMedications,
+      hm.notes,hm.care_allergies AS careAllergies,hm.care_history AS careHistory,hm.care_medications AS careMedications,
       hm.sex, hm.blood_type_abo AS bloodTypeAbo, hm.blood_type_rh AS bloodTypeRh,
       hm.blood_type_source_report_id AS bloodTypeSourceReportId,
       hm.avatar_path AS avatarPath, mp.permission
@@ -750,7 +751,7 @@ export function listMembers(user: RequestUser) {
     ORDER BY CASE WHEN ap.self_member_id=hm.id THEN 0 ELSE 1 END, hm.created_at
   `,
     )
-    .all(user.id,user.id).map(member=>({...member,careBackgroundVersion:memberBackgroundVersion(member)} as typeof member & {careBackgroundVersion:string}));
+    .all(user.id,user.id).map(member=>({...member,notesVersion:memberNotesVersion(member.notes),careBackgroundVersion:memberBackgroundVersion(member)} as typeof member & {careBackgroundVersion:string;notesVersion:string}));
 }
 
 export function listReports(

@@ -192,3 +192,13 @@ test('member merge explicitly selects health background and detects background c
  const preview=previewMemberMerge(admin,data);assert.equal(preview.resolvedFields.care_allergies,'Synthetic source allergy');db.exec("UPDATE health_members SET care_history='Synthetic updated history' WHERE id='source'");assert.throws(()=>executeMemberMerge(admin,preview.token));
  const fresh=previewMemberMerge(admin,data);executeMemberMerge(admin,fresh.token);const target=db.prepare("SELECT care_allergies,care_history FROM health_members WHERE id='target'").get()!;assert.equal(target.care_allergies,'Synthetic source allergy');assert.equal(target.care_history,'Synthetic updated history');
 }));
+
+test('member merge requires explicit note selection and detects note changes after preview',()=>fixture(()=>{
+ const db=getDatabase();db.exec("UPDATE health_members SET notes='Synthetic source note' WHERE id='source'; UPDATE health_members SET notes='Synthetic target note' WHERE id='target'");
+ assert.throws(()=>previewMemberMerge(admin,input()),/基本信息/);
+ const data={...input(),choices:{...choices,notes:'source'}};
+ const preview=previewMemberMerge(admin,data);assert.equal(preview.resolvedFields.notes,'Synthetic source note');
+ db.exec("UPDATE health_members SET notes='Synthetic changed note' WHERE id='source'");assert.throws(()=>executeMemberMerge(admin,preview.token),/变化/);
+ executeMemberMerge(admin,previewMemberMerge(admin,data).token);
+ assert.equal(db.prepare("SELECT notes FROM health_members WHERE id='target'").get()!.notes,'Synthetic changed note');
+}));

@@ -1,3 +1,4 @@
+import {cleanMemberNotes,memberNotesVersion} from './member-notes';
 import {memberBackgroundVersion,cleanMemberBackground} from './member-background';
 import { getAppConfig } from "../utils/runtime-config";
 import { createError } from "h3";
@@ -12,6 +13,8 @@ const bloodTypeAbos = new Set(["A", "B", "AB", "O"]);
 const bloodTypeRhs = new Set(["positive", "negative"]);
 
 type MemberInput = {
+  notes?: unknown;
+  notesVersion?: unknown;
   careAllergies?:unknown; careHistory?:unknown; careMedications?:unknown; careBackgroundVersion?:unknown;
   displayName?: unknown;
   relationship?: unknown;
@@ -104,7 +107,7 @@ function cleanBloodTypeRh(value: unknown) {
 
 function memberRow(memberId: string) {
   return getDatabase().prepare(`
-    SELECT id, display_name AS displayName, relationship, birth_date AS birthDate,
+    SELECT id, display_name AS displayName, relationship, birth_date AS birthDate, notes,
       care_allergies AS careAllergies,care_history AS careHistory,care_medications AS careMedications,
       sex, blood_type_abo AS bloodTypeAbo, blood_type_rh AS bloodTypeRh,
       blood_type_source_report_id AS bloodTypeSourceReportId,
@@ -112,6 +115,7 @@ function memberRow(memberId: string) {
     FROM health_members WHERE id = ? AND deleted_at IS NULL
   `).get(memberId) as {
     id: string;
+    notes: string | null;
     careAllergies:string|null;careHistory:string|null;careMedications:string|null;
     displayName: string;
     relationship: string;
@@ -195,6 +199,7 @@ function background(value:unknown){try{return cleanMemberBackground(value===unde
 export function createMember(user: RequestUser, input: MemberInput) {
   requireAuthenticated(user);
   const member = {
+    notes: cleanMemberNotes(input.notes),
     careAllergies:background(input.careAllergies),careHistory:background(input.careHistory),careMedications:background(input.careMedications),
     id: createId("member"),
     displayName: cleanName(input.displayName),
@@ -214,9 +219,9 @@ export function createMember(user: RequestUser, input: MemberInput) {
       if(candidates.length) throw createError({statusCode:409,statusMessage:'已有本人候选档案，请先确认关联，避免重复建档'});
     }
     db.prepare(`
-      INSERT INTO health_members (id, display_name, relationship, birth_date, sex, blood_type_abo, blood_type_rh, created_by,care_allergies,care_history,care_medications)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(member.id, member.displayName, member.relationship, member.birthDate, member.sex, member.bloodTypeAbo, member.bloodTypeRh, user.id,member.careAllergies,member.careHistory,member.careMedications);
+      INSERT INTO health_members (id, display_name, relationship, birth_date, sex, blood_type_abo, blood_type_rh, created_by,care_allergies,care_history,care_medications,notes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(member.id, member.displayName, member.relationship, member.birthDate, member.sex, member.bloodTypeAbo, member.bloodTypeRh, user.id,member.careAllergies,member.careHistory,member.careMedications,member.notes);
     db.prepare(`
       INSERT INTO member_permissions (member_id, user_id, permission, granted_by,can_manage_sharing)
       VALUES (?, ?, 'manager', ?,1)
@@ -224,8 +229,8 @@ export function createMember(user: RequestUser, input: MemberInput) {
     if (input.createSelf === true) db.prepare(`INSERT INTO account_preferences(user_id,self_member_id,self_profile_choice) VALUES (?,?,'created') ON CONFLICT(user_id) DO UPDATE SET self_member_id=excluded.self_member_id,self_profile_choice='created'`).run(user.id,member.id);
     audit(user, "member.create", member.id, { relationship: member.relationship });
   });
-  if (existingMember) return existingMember;
-  return { ...member,careBackgroundVersion:memberBackgroundVersion(member), avatarPath: null, permission: "manager" as const };
+  if (existingMember) return {...existingMember,notesVersion:memberNotesVersion(existingMember.notes)};
+  return { ...member,notesVersion:memberNotesVersion(member.notes),careBackgroundVersion:memberBackgroundVersion(member), avatarPath: null, permission: "manager" as const };
 }
 
 export function updateMember(user: RequestUser, memberId: string, input: MemberInput) {
@@ -238,7 +243,9 @@ export function updateMember(user: RequestUser, memberId: string, input: MemberI
       : cleanRelationship(input.relationship);
   const backgroundTouched=['careAllergies','careHistory','careMedications'].some(key=>key in input);
   if(backgroundTouched&&input.careBackgroundVersion!==memberBackgroundVersion(current))throw createError({statusCode:409,statusMessage:'成员健康背景已变化，请重新打开后核对'});
+  if(input.notes!==undefined&&input.notesVersion!==memberNotesVersion(current.notes))throw createError({statusCode:409,statusMessage:'成员备注已变化，请重新打开后核对'});
   const next = {
+    notes: input.notes===undefined?current.notes:cleanMemberNotes(input.notes),
     careAllergies:input.careAllergies===undefined?current.careAllergies:background(input.careAllergies),careHistory:input.careHistory===undefined?current.careHistory:background(input.careHistory),careMedications:input.careMedications===undefined?current.careMedications:background(input.careMedications),
     displayName: input.displayName === undefined ? current.displayName : cleanName(input.displayName),
     relationship: nextRelationship,
@@ -251,17 +258,17 @@ export function updateMember(user: RequestUser, memberId: string, input: MemberI
   const bloodTypeTouched = input.bloodTypeAbo !== undefined || input.bloodTypeRh !== undefined;
   getDatabase().prepare(`
     UPDATE health_members SET display_name = ?, relationship = ?, birth_date = ?, sex = ?,
-      blood_type_abo = ?, blood_type_rh = ?,care_allergies=?,care_history=?,care_medications=?,
+      blood_type_abo = ?, blood_type_rh = ?,care_allergies=?,care_history=?,care_medications=?,notes=?,
       blood_type_source_report_id = CASE WHEN ? THEN NULL ELSE blood_type_source_report_id END,
       updated_at = CURRENT_TIMESTAMP WHERE id = ?
-  `).run(next.displayName, next.relationship, next.birthDate, next.sex, next.bloodTypeAbo, next.bloodTypeRh,next.careAllergies,next.careHistory,next.careMedications, bloodTypeTouched ? 1 : 0, memberId);
+  `).run(next.displayName, next.relationship, next.birthDate, next.sex, next.bloodTypeAbo, next.bloodTypeRh,next.careAllergies,next.careHistory,next.careMedications,next.notes, bloodTypeTouched ? 1 : 0, memberId);
   audit(user, "member.update", memberId);
   const permission = getDatabase().prepare(`
     SELECT permission FROM member_permissions WHERE member_id = ? AND user_id = ?
   `).get(memberId, user.id) as { permission: "viewer" | "manager" } | undefined;
   return {
     ...current,
-    ...next,careBackgroundVersion:memberBackgroundVersion(next),
+    ...next,notesVersion:memberNotesVersion(next.notes),careBackgroundVersion:memberBackgroundVersion(next),
     bloodTypeSourceReportId: bloodTypeTouched ? null : current.bloodTypeSourceReportId,
     permission: permission?.permission || "manager"
   };

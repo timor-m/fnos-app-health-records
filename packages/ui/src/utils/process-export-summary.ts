@@ -1,6 +1,6 @@
 import {isProcessExportConclusion} from '../../../shared/process-export-conclusions';
 import type {ProcessExport} from '../../../shared/health-process-export';
-function generatedAge(birth:string|null,generatedAt:string){
+export function generatedAge(birth:string|null,generatedAt:string){
  const date=new Date(generatedAt);
  if(!birth||!/^\d{4}-\d{2}-\d{2}$/.test(birth)||!Number.isFinite(date.getTime()))return '未填写';
  const parsed=new Date(birth+'T00:00:00Z');

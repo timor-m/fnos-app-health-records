@@ -3,6 +3,7 @@ import { flushPromises,mount } from '@vue/test-utils';
 import { defineComponent,KeepAlive,reactive,ref } from 'vue';
 import Page from '../src/pages/OverviewPage.vue';
 import HealthProcessCard from '../src/components/HealthProcessCard.vue';
+import MemberProfileCard from '../src/components/MemberProfileCard.vue';
 import { feedEntries,feedEntry } from './fixtures/health-feed';
 import type { HealthOverview } from '../../shared/health-overview';
 const mocks=vi.hoisted(()=>({request:vi.fn(),push:vi.fn(),replace:vi.fn(),back:vi.fn(),toast:vi.fn(),touch:null as any}));
@@ -121,4 +122,13 @@ it('opens a pending document over the overview and retains its history entry',as
  expect(target.query).toMatchObject({recordKind:'report',recordId:value.pending.documents[0].resourceId});
  route.query=target.query;history.state=target.state;await flushPromises();
  expect(wrapper.get('[role="dialog"]').text()).toContain('report:');
+});
+
+it('places the current member profile before the overview content and does not show a stale member',async()=>{
+ const wrapper=render();await flushPromises();
+ expect(wrapper.getComponent(MemberProfileCard).props('member').id).toBe('member');
+ expect(wrapper.get('.overview-page').element.firstElementChild?.classList.contains('member-profile-card')).toBe(true);
+ app.selectedMemberId.value='second';await flushPromises();expect(wrapper.findComponent(MemberProfileCard).exists()).toBe(false);
+ app.selectedMember.value={id:'second',displayName:'合成其他成员',permission:'viewer'};await flushPromises();
+ expect(wrapper.getComponent(MemberProfileCard).props('member')).toMatchObject({id:'second',permission:'viewer'});
 });
