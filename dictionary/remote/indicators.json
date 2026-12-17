@@ -2,7 +2,7 @@
   "$schema": "../schemas/indicators.schema.json",
   "formatVersion": 1,
   "layer": "remote",
-  "revision": 32,
+  "revision": 33,
   "indicators": [
     {
       "canonicalKey": "lipid_ldl_hdl_ratio",
@@ -1091,7 +1091,8 @@
         "F-PSA",
         "FPSA",
         "游离前列腺特异性抗原",
-        "游离PSA"
+        "游离PSA",
+        "游离前列腺特异抗原"
       ],
       "allowedUnits": [
         "ng/mL",
@@ -1479,7 +1480,8 @@
         "胃蛋白酶原比值",
         "胃蛋白酶原I/II比值",
         "胃蛋白酶原 I/II 比值",
-        "PGI/PGII"
+        "PGI/PGII",
+        "胃蛋白酶原I/胃蛋白酶原II"
       ],
       "allowedUnits": [],
       "sectionHints": [
@@ -2243,7 +2245,8 @@
       "aliases": [
         "胆碱酯酶",
         "胆碱酯酶(CHE)",
-        "CHE"
+        "CHE",
+        "胆碱脂酶"
       ],
       "allowedUnits": [
         "U/L",
@@ -6088,7 +6091,8 @@
       "aliases": [
         "嗜酸细胞百分比",
         "嗜酸性粒细胞百分数",
-        "嗜酸性细胞百分比"
+        "嗜酸性细胞百分比",
+        "嗜酸性粒细胞比率"
       ],
       "sectionHints": [
         "血常规",
@@ -6103,7 +6107,8 @@
         "嗜酸细胞绝对数",
         "嗜酸性细胞绝对值",
         "嗜酸性细胞总数",
-        "嗜酸粒细胞绝对值"
+        "嗜酸粒细胞绝对值",
+        "嗜酸性粒细胞绝对数"
       ],
       "sectionHints": [
         "血常规",
@@ -6117,7 +6122,8 @@
       "aliases": [
         "嗜碱细胞百分比",
         "嗜碱性粒细胞百分数",
-        "嗜碱性细胞百分比"
+        "嗜碱性细胞百分比",
+        "嗜碱性粒细胞比率"
       ],
       "sectionHints": [
         "血常规",
@@ -6132,7 +6138,8 @@
         "嗜碱细胞绝对数",
         "嗜碱性细胞绝对值",
         "嗜碱性细胞总数",
-        "嗜碱粒细胞绝对值"
+        "嗜碱粒细胞绝对值",
+        "嗜碱性粒细胞绝对数"
       ],
       "sectionHints": [
         "血常规",
@@ -6350,7 +6357,8 @@
       "canonicalKey": "cbc_rdw_cv",
       "aliases": [
         "RD-CV",
-        "红细胞体积分布宽度变异数"
+        "红细胞体积分布宽度变异数",
+        "红细胞体积分布变异系数"
       ],
       "sectionHints": [
         "血常规"
@@ -6488,7 +6496,8 @@
       "canonicalKey": "cbc_neutrophil_count",
       "aliases": [
         "中性粒细胞总数",
-        "嗜中性粒细胞绝对数"
+        "嗜中性粒细胞绝对数",
+        "中性粒细胞绝对数"
       ],
       "sectionHints": [
         "血常规",
@@ -6499,7 +6508,8 @@
     {
       "canonicalKey": "cbc_lymphocyte_count",
       "aliases": [
-        "淋巴细胞总数"
+        "淋巴细胞总数",
+        "淋巴细胞绝对数"
       ],
       "sectionHints": [
         "血常规",
@@ -6510,7 +6520,8 @@
     {
       "canonicalKey": "cbc_monocyte_count",
       "aliases": [
-        "单核细胞总数"
+        "单核细胞总数",
+        "单核细胞绝对数"
       ],
       "sectionHints": [
         "血常规",
