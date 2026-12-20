@@ -21,6 +21,7 @@ export type ScoredObservation = {
 
 const text = (value: unknown) => String(value ?? '').normalize('NFKC').replace(/\s+/g, '').replace(/[−–—]/g, '-');
 const resultText = (value: unknown) => text(value).replace(/≤/g, '<=').replace(/≥/g, '>=');
+const referenceText = (value: unknown) => text(value).replace(/^\((.*)\)$/, '$1').replace(/^\((?=[<>≤≥\d])/, '').replace(/(?<=\d)\)$/, '');
 const own = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key);
 
 /** Accepts existing fixture expected.observations and planner/AI observation shapes. */
@@ -145,7 +146,8 @@ export function scoreObservations(expected: ScoredObservation[], actual: ScoredO
       if (!own(e, field)) continue;
       const equal = ['value', 'referenceLow', 'referenceHigh', 'pageNumber'].includes(field)
         ? e[field] === a[field]
-        : field === 'resultText' ? resultText(e[field]) === resultText(a[field]) : text(e[field]) === text(a[field]);
+        : field === 'resultText' ? resultText(e[field]) === resultText(a[field])
+          : field === 'referenceText' ? referenceText(e[field]) === referenceText(a[field]) : text(e[field]) === text(a[field]);
       if (!equal) { fieldErrors[field]++; errors++; }
     }
     if ((e.occurrenceId && e.occurrenceId !== a.occurrenceId)

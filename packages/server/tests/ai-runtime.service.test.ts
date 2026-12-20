@@ -77,6 +77,69 @@ test("returns provider status and detail through a stable runtime error", async 
   }
 });
 
+test("classifies upstream HTTP failures without putting response content in public messages", async () => {
+  const originalFetch = globalThis.fetch;
+  const cases = [
+    { status: 502, detail: 'upstream request timed out', kind: 'timeout' },
+    { status: 504, detail: '', kind: 'timeout' },
+    { status: 502, detail: 'maximum context length exceeded', kind: 'context_limit' },
+    { status: 502, detail: 'max_tokens must be less than 8193', kind: 'output_limit' },
+    { status: 502, detail: 'an empty reply: whole output spent on reasoning', kind: 'output_limit' },
+    { status: 502, detail: 'Bad Gateway', kind: 'service_error' },
+    { status: 429, detail: 'quota exhausted', kind: 'rate_limit' },
+    { status: 401, detail: 'invalid credential', kind: 'authentication' },
+    { status: 400, detail: 'invalid argument', kind: 'request_error' },
+  ];
+  try {
+    for (const item of cases) {
+      const detail = `${item.detail} synthetic-private-marker`.trim();
+      globalThis.fetch = async () => new Response(JSON.stringify({error: {message: detail}}), {status: item.status});
+      await assert.rejects(() => executeAiChatCompletion({
+        provider: 'test', baseUrl: 'https://ai.example.test/v1', apiKey: 'secret', model: 'runtime-model',
+      }, {messages: [{role: 'user', content: 'synthetic request'}], maxOutputTokens: 128, timeoutMs: 15_000}), (error: unknown) => {
+        const failure = error as Error & {upstreamStatus: number; upstreamFailureKind: string; upstreamDetail: string; elapsedMs: number};
+        assert.equal(failure.upstreamStatus, item.status);
+        assert.equal(failure.upstreamFailureKind, item.kind);
+        assert.equal(failure.upstreamDetail, detail);
+        assert.ok(failure.elapsedMs >= 0);
+        assert.ok(!failure.message.includes('synthetic-private-marker'));
+        return true;
+      });
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("custom gateways disable thinking for explicit DeepSeek v4 model names", async () => {
+  const originalFetch = globalThis.fetch;
+  let body: Record<string, unknown> = {};
+  globalThis.fetch = async (_input, init) => {
+    body = JSON.parse(String(init?.body || '{}'));
+    return new Response(JSON.stringify({choices: [{finish_reason: 'stop', message: {content: '{"ok":true}'}}]}), {status: 200});
+  };
+  try {
+    for (const model of ['deepseek-v4-flash', 'deepseek-v4.1-flash', 'group/DeepSeek-V4.1-Flash', 'proxy:deepseek-v4']) {
+      await executeAiChatCompletion({provider: 'gateway.test', providerKey: 'custom', baseUrl: 'https://gateway.test/v1', apiKey: 'secret', model}, {
+        messages: [{role: 'user', content: 'synthetic request'}], maxOutputTokens: 8192, responseFormat: 'json_object', timeoutMs: 15000,
+      });
+      assert.deepEqual(body.thinking, {type: 'disabled'}, model);
+    }
+    for (const model of ['deepseek-reasoner', 'another-model', 'deepseek-v40-flash', 'not-deepseek-v4-flash']) {
+      await executeAiChatCompletion({provider: 'gateway.test', providerKey: 'custom', baseUrl: 'https://gateway.test/v1', apiKey: 'secret', model}, {
+        messages: [{role: 'user', content: 'synthetic request'}], maxOutputTokens: 8192, responseFormat: 'json_object', timeoutMs: 15000,
+      });
+      assert.equal('thinking' in body, false, model);
+    }
+    await executeAiChatCompletion({provider: 'gateway.test', providerKey: 'custom', baseUrl: 'https://gateway.test/v1', apiKey: 'secret', model: 'deepseek-v4.1-flash'}, {
+      messages: [{role: 'user', content: 'synthetic request'}], maxOutputTokens: 8192, timeoutMs: 15000,
+    });
+    assert.equal('thinking' in body, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("uses MiniMax completion fields and separates inline reasoning", async () => {
   const originalFetch = globalThis.fetch;
   let body: Record<string, unknown> = {};

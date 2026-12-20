@@ -13,6 +13,9 @@ test("normalizes explicit arrows, H/L markers and qualitative results", () => {
   assert.equal(inferObservationAbnormalFlag({ resultText: "5.8", markerText: "H" }), "high");
   assert.equal(inferObservationAbnormalFlag({ resultText: "阴性" }), "normal");
   assert.equal(inferObservationAbnormalFlag({ resultText: "弱阳性" }), "abnormal");
+  assert.equal(inferObservationAbnormalFlag({ resultText: "阳性(+)*" }), "abnormal");
+  assert.equal(inferObservationAbnormalFlag({ resultText: "阳性(+)，脚注*" }), "abnormal");
+  assert.equal(inferObservationAbnormalFlag({ resultText: "阴性(-)" }), "normal");
 });
 
 test("does not mistake a litre unit for a low marker", () => {

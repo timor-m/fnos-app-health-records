@@ -11,6 +11,27 @@ import type { AiObservation } from '../services/ai-extraction.service';
 const page = (lines: string[], pageNumber = 1): ExaminationSourcePage => ({id:`page-${pageNumber}`,pageNumber,lines:lines.map(text=>({text}))});
 const observation = (quote: string, pageNumber = 1): AiObservation => ({sectionName:'检验',itemCode:null,itemName:'合成指标',normalizedName:null,resultText:'80',numericValue:80,unit:'U/L',referenceLow:null,referenceHigh:null,referenceText:null,abnormalFlag:null,method:null,evidence:[{pageNumber,quote}]});
 
+test('merged panel headings isolate examination times while remarks preserve the preceding timestamp', () => {
+ const first='合成生化指标 | 80 | U/L',second='合成风湿指标 | 12 | IU/L';
+ const pages=[page([
+  '【生化检测】 | 检测机构: 合成机构 | 样本类型: 血清',
+  '检测时间: 2026-01-02 13:46:24 | 报告时间: 2026-01-02 15:39:39',
+  '【备注: 无】',
+  first,
+  '【风湿检测】 | 检测机构: 合成机构 | 样本类型: 血清',
+  '检测时间: 2026-01-02 13:42:03 | 报告时间: 2026-01-02 14:17:44',
+  '【备注: 无】',
+  second,
+ ])];
+ const biochemical=inferObservationExamination({...observation(first),sectionName:'生化检测'},pages);
+ const rheumatology=inferObservationExamination({...observation(second),sectionName:'风湿检测',resultText:'12',numericValue:12,unit:'IU/L'},pages);
+ assert.equal(biochemical.certain,true);
+ assert.equal(rheumatology.certain,true);
+ assert.equal(resolveExaminationTime(biochemical).occurredAt,'2026-01-02 13:46:24');
+ assert.equal(resolveExaminationTime(rheumatology).occurredAt,'2026-01-02 13:42:03');
+ assert.notEqual(biochemical.sourceKey,rheumatology.sourceKey);
+});
+
 test('table separator normalization resolves one row but preserves ambiguous repeated rows', () => {
  const quote='合成指标 80 U/L';
  const unique=[page(['检查日期：2026-01-03','合成指标 | 80 | U/L'])];
@@ -225,6 +246,17 @@ test('startup backfill uses the report date for old undated observations after a
   assert.deepEqual([assigned.occurredAt,assigned.precision,assigned.status],['2026-09-07','date','automatic']);
   assert.deepEqual(backfillDocumentWideObservationDates(),{scanned:0,assigned:0,alreadyCompleted:true});
  } finally { closeDatabaseForTests(); process.env=env; rmSync(dir,{recursive:true,force:true}); }
+});
+
+test('bracketed examination headings isolate same-page departmental times without report numbers',()=>{
+ const first='合成血细胞指标 80 U/L',second='合成尿液指标 90 U/L';
+ const pages=[page(['【血常规】','检测机构：合成机构','检测时间：2026-09-08 09:53:09',first,'【尿常规】','检测时间：2026-09-08 11:15:10',second])];
+ const blood=inferObservationExamination(observation(first),pages);
+ const urine=inferObservationExamination({...observation(second),resultText:'90',numericValue:90},pages);
+ assert.equal(blood.certain,true);assert.equal(urine.certain,true);
+ assert.equal(blood.examinedAt,'2026-09-08 09:53:09');
+ assert.equal(urine.examinedAt,'2026-09-08 11:15:10');
+ assert.notEqual(blood.sourceKey,urine.sourceKey);
 });
 
 test('abnormal arrow columns do not lose source dates or hide ambiguous rows and numeric differences',()=>{

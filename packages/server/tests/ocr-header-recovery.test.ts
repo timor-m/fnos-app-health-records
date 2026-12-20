@@ -522,7 +522,7 @@ test('splits reference/unit OCR only at an explicit printed unit and preserves b
   assert.equal(first.referenceHigh, 30);
   assert.deepEqual(first.sourceMap.unit?.sourceLineIds, ['joined-1-2']);
   assert.deepEqual(first.sourceMap.reference?.sourceLineIds, ['joined-1-2']);
-  assert.equal(facts.find(item => item.itemName === '合成项目乙')?.unit, 'ng/ml');
+  assert.equal(facts.find(item => item.itemName === '合成项目乙')?.unit, 'ng/mL');
   assert.equal(facts.find(item => item.itemName === '合成项目乙')?.referenceHigh, 40);
   assert.equal(facts.find(item => item.itemName === '合成项目丙')?.unit, null);
 }));

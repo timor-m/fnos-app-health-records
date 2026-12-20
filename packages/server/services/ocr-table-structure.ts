@@ -23,7 +23,7 @@ const administrativeLabel = /(?:姓名|日期|时间|签名|审核|医生|标本
 const tableEndLabel = /^(?:建议与解释|建议|备注|解释|说明|报告说明)\s*[:：]?$/;
 const recognitionMarker = /^(?:[【[]\s*(?:深圳|全国)?(?:HR|R)\s*[】\]]|(?:深圳|全国)\s*HR)$/i;
 const numericResultText = /^[↑↓▲▼⬆⬇↗↘]?\s*(?:<=|>=|[<>≤≥])?\s*[-+]?\d+(?:\s*\.\s*\d+)?(?:[eE][-+]?\d+)?(?:\s*[-~～]\s*\d+(?:\.\d+)?)?\s*[%‰↑↓▲▼⬆⬇↗↘]?$/;
-const qualitativeResultText = /^(?:[-+±]{1,3}|[1-4]\+|(?:阴性|阳性|弱阳性)(?:\s*\(\s*[-+±−—]{1,3}\s*\))?|正常|异常|无|未见(?:异常)?|未查见|未检出|透明|清亮|浑浊|[浅深棕褐黄红黑绿白灰淡]{1,3}色|稀便|糊状|软便|硬便|成形|不成形)$/;
+const qualitativeResultText = /^(?:[-+±]{1,3}|[1-4]\+|(?:阴性|阳性|弱阳性)(?:\s*\(\s*(?:[1-4]\+[-+±−—]*|[-+±−—]{1,3})\s*\))?|正常|异常|无(?:特殊)?|未见(?:异常)?|未查见|未检出|透明|清亮|浑浊|[浅深棕褐黄红黑绿白灰淡]{1,3}色|稀便|糊状|软便|硬便|成形|不成形)\s*[↑↓▲▼⬆⬇↗↘]?$/;
 
 /** Recognize only complete result cells; preserve the printed value separately. */
 export function isOcrTableQualitativeResult(value: string) {
@@ -142,11 +142,12 @@ export function recoverHeaderAlignedTable<T extends PositionedText>(
           && !originalItems.some(between => between !== item && between !== next
             && between.box.x > item.box.x && between.box.x < next.box.x
             && Math.abs(between.box.y-item.box.y) < item.box.height*.65)))
-      && /^(项目|项目名称|检验项目|检验结果|结果|单位|参考范围|参考区间|ReferenceRange)$/i.test(item.text+next.text));
+      && (/^(项目|项目名称|检验项目|检验结果|结果|单位|参考范围|参考区间|ReferenceRange)$/i.test(item.text+next.text)
+        || (item.text === '参考范围' && next.text === '范围')));
     if (continuation.length !== 1) return [item];
     const next=continuation[0]; joined.add(next.index);
     const box=geometry([Math.min(item.box.left,next.box.left),Math.min(item.box.top,next.box.top),Math.max(item.box.right,next.box.right),Math.max(item.box.bottom,next.box.bottom)])!;
-    return [{...item,members:[item.index,next.index],box,text:normalizeOcrTableHeader(item.text+next.text)}];
+    return [{...item,members:[item.index,next.index],box,text:normalizeOcrTableHeader(item.text === '参考范围' && next.text === '范围' ? '参考范围' : item.text+next.text)}];
   }).filter(item => !joined.has(item.index));
   const headings = items.filter(item => headerLabel.test(item.text));
   const anchors = headings.filter(item => nameHeader.test(item.text));
@@ -369,6 +370,10 @@ export function recoverHeaderAlignedTable<T extends PositionedText>(
         if (rowUnsafe) unsafe.add(index);
       });
     }
+  }
+  for (const item of items) {
+    const mapped = mapping.get(item.index);
+    if (mapped) for (const member of item.members) mapping.set(member, mapped);
   }
   return mapping.size ? lines.map((line, index) => mapping.has(index)
     ? { ...line, tableUnsafe: unsafe.has(index), tableCell: mapping.get(index) } : line) : lines;

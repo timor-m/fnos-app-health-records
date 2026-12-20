@@ -2,7 +2,7 @@
   "$schema": "../schemas/indicators.schema.json",
   "formatVersion": 1,
   "layer": "remote",
-  "revision": 33,
+  "revision": 34,
   "indicators": [
     {
       "canonicalKey": "lipid_ldl_hdl_ratio",
@@ -2377,7 +2377,8 @@
         "HPV-16型",
         "HPV16型",
         "HPV 16型",
-        "人乳头瘤病毒16型"
+        "人乳头瘤病毒16型",
+        "HPV高危亚型16"
       ],
       "allowedUnits": [],
       "sectionHints": [
@@ -2402,7 +2403,8 @@
         "HPV-18型",
         "HPV18型",
         "HPV 18型",
-        "人乳头瘤病毒18型"
+        "人乳头瘤病毒18型",
+        "HPV高危亚型18"
       ],
       "allowedUnits": [],
       "sectionHints": [
@@ -3141,7 +3143,8 @@
         "AFU",
         "α-L岩藻糖苷酶",
         "α-L-岩藻糖苷酶",
-        "α-L-岩藻糖苷酶测定"
+        "α-L-岩藻糖苷酶测定",
+        "Alpha-L-岩藻糖苷酶"
       ],
       "allowedUnits": [
         "U/L"
@@ -5948,6 +5951,768 @@
         "血流变"
       ],
       "explanation": "血液流变检查中明确标注剪切率 200 s⁻¹ 条件的全血还原黏度；剪切条件是指标身份的一部分，不与高切、中切、低切还原黏度或其他剪切率档位合并。"
+    },
+    {
+      "canonicalKey": "laboratory_vitamin_d_25oh_d2",
+      "displayName": "25-羟基维生素D2",
+      "categoryKey": "laboratory_other",
+      "order": 125,
+      "kind": "quantitative",
+      "valueType": "numeric",
+      "specimen": "serum",
+      "defaultUnit": "ng/mL",
+      "unitDimension": "mass_concentration",
+      "aliases": [
+        "25-羟基维生素D2",
+        "25-羟维生素D2",
+        "25羟基维生素D2",
+        "血清25-羟基维生素D2",
+        "25(OH)D2",
+        "25-OH-D2"
+      ],
+      "allowedUnits": [
+        "ng/mL",
+        "μg/L"
+      ],
+      "sectionHints": [
+        "维生素D",
+        "骨代谢",
+        "内分泌",
+        "串联质谱"
+      ],
+      "explanation": "血清25-羟基维生素D2的独立定量结果，与另一分量及总25-羟基维生素D分开记录，保留原报告单位和参考范围。"
+    },
+    {
+      "canonicalKey": "laboratory_vitamin_d_25oh_d3",
+      "displayName": "25-羟基维生素D3",
+      "categoryKey": "laboratory_other",
+      "order": 126,
+      "kind": "quantitative",
+      "valueType": "numeric",
+      "specimen": "serum",
+      "defaultUnit": "ng/mL",
+      "unitDimension": "mass_concentration",
+      "aliases": [
+        "25-羟基维生素D3",
+        "25-羟维生素D3",
+        "25羟基维生素D3",
+        "血清25-羟基维生素D3",
+        "25(OH)D3",
+        "25-OH-D3"
+      ],
+      "allowedUnits": [
+        "ng/mL",
+        "μg/L"
+      ],
+      "sectionHints": [
+        "维生素D",
+        "骨代谢",
+        "内分泌",
+        "串联质谱"
+      ],
+      "explanation": "血清25-羟基维生素D3的独立定量结果，与另一分量及总25-羟基维生素D分开记录，保留原报告单位和参考范围。"
+    },
+    {
+      "canonicalKey": "lipid_apoa1_apob_ratio",
+      "displayName": "载脂蛋白A1/载脂蛋白B比值",
+      "categoryKey": "lipids",
+      "order": 44,
+      "kind": "quantitative",
+      "valueType": "numeric",
+      "specimen": "serum",
+      "defaultUnit": null,
+      "unitDimension": "ratio",
+      "aliases": [
+        "载脂蛋白A1/载脂蛋白B比值",
+        "载脂蛋白A1/载脂蛋白B",
+        "载脂蛋白A I/载脂蛋白B",
+        "ApoA1/ApoB",
+        "ApoAI/ApoB",
+        "ApoA-I/ApoB"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "血脂",
+        "生化"
+      ],
+      "explanation": "载脂蛋白A1与载脂蛋白B的无量纲比值，分子为A1、分母为B；与反向比值及两项浓度分别记录，不由系统自行计算。"
+    },
+    {
+      "canonicalKey": "infectious_hpv52",
+      "displayName": "人乳头瘤病毒52型",
+      "categoryKey": "infection_immunity",
+      "order": 101,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-52型",
+        "HPV52型",
+        "HPV 52型",
+        "人乳头瘤病毒52型",
+        "HPV高危亚型52"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒52型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv26",
+      "displayName": "人乳头瘤病毒26型",
+      "categoryKey": "infection_immunity",
+      "order": 102,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-26型",
+        "HPV26型",
+        "HPV 26型",
+        "人乳头瘤病毒26型",
+        "HPV高危亚型26"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒26型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv31",
+      "displayName": "人乳头瘤病毒31型",
+      "categoryKey": "infection_immunity",
+      "order": 103,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-31型",
+        "HPV31型",
+        "HPV 31型",
+        "人乳头瘤病毒31型",
+        "HPV高危亚型31"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒31型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv35",
+      "displayName": "人乳头瘤病毒35型",
+      "categoryKey": "infection_immunity",
+      "order": 104,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-35型",
+        "HPV35型",
+        "HPV 35型",
+        "人乳头瘤病毒35型",
+        "HPV高危亚型35"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒35型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv33",
+      "displayName": "人乳头瘤病毒33型",
+      "categoryKey": "infection_immunity",
+      "order": 105,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-33型",
+        "HPV33型",
+        "HPV 33型",
+        "人乳头瘤病毒33型",
+        "HPV高危亚型33"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒33型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv73",
+      "displayName": "人乳头瘤病毒73型",
+      "categoryKey": "infection_immunity",
+      "order": 106,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-73型",
+        "HPV73型",
+        "HPV 73型",
+        "人乳头瘤病毒73型",
+        "HPV高危亚型73"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒73型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv56",
+      "displayName": "人乳头瘤病毒56型",
+      "categoryKey": "infection_immunity",
+      "order": 107,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-56型",
+        "HPV56型",
+        "HPV 56型",
+        "人乳头瘤病毒56型",
+        "HPV高危亚型56"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒56型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv51",
+      "displayName": "人乳头瘤病毒51型",
+      "categoryKey": "infection_immunity",
+      "order": 108,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-51型",
+        "HPV51型",
+        "HPV 51型",
+        "人乳头瘤病毒51型",
+        "HPV高危亚型51"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒51型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv39",
+      "displayName": "人乳头瘤病毒39型",
+      "categoryKey": "infection_immunity",
+      "order": 109,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-39型",
+        "HPV39型",
+        "HPV 39型",
+        "人乳头瘤病毒39型",
+        "HPV高危亚型39"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒39型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv82",
+      "displayName": "人乳头瘤病毒82型",
+      "categoryKey": "infection_immunity",
+      "order": 110,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-82型",
+        "HPV82型",
+        "HPV 82型",
+        "人乳头瘤病毒82型",
+        "HPV高危亚型82"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒82型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv66",
+      "displayName": "人乳头瘤病毒66型",
+      "categoryKey": "infection_immunity",
+      "order": 111,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-66型",
+        "HPV66型",
+        "HPV 66型",
+        "人乳头瘤病毒66型",
+        "HPV高危亚型66"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒66型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv68",
+      "displayName": "人乳头瘤病毒68型",
+      "categoryKey": "infection_immunity",
+      "order": 112,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-68型",
+        "HPV68型",
+        "HPV 68型",
+        "人乳头瘤病毒68型",
+        "HPV高危亚型68"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒68型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv53",
+      "displayName": "人乳头瘤病毒53型",
+      "categoryKey": "infection_immunity",
+      "order": 113,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-53型",
+        "HPV53型",
+        "HPV 53型",
+        "人乳头瘤病毒53型",
+        "HPV高危亚型53"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒53型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv58",
+      "displayName": "人乳头瘤病毒58型",
+      "categoryKey": "infection_immunity",
+      "order": 114,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-58型",
+        "HPV58型",
+        "HPV 58型",
+        "人乳头瘤病毒58型",
+        "HPV高危亚型58"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒58型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv59",
+      "displayName": "人乳头瘤病毒59型",
+      "categoryKey": "infection_immunity",
+      "order": 115,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-59型",
+        "HPV59型",
+        "HPV 59型",
+        "人乳头瘤病毒59型",
+        "HPV高危亚型59"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒59型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv44",
+      "displayName": "人乳头瘤病毒44型",
+      "categoryKey": "infection_immunity",
+      "order": 116,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-44型",
+        "HPV44型",
+        "HPV 44型",
+        "人乳头瘤病毒44型",
+        "HPV低危亚型44"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒44型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv83",
+      "displayName": "人乳头瘤病毒83型",
+      "categoryKey": "infection_immunity",
+      "order": 117,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-83型",
+        "HPV83型",
+        "HPV 83型",
+        "人乳头瘤病毒83型",
+        "HPV低危亚型83"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒83型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv81",
+      "displayName": "人乳头瘤病毒81型",
+      "categoryKey": "infection_immunity",
+      "order": 118,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-81型",
+        "HPV81型",
+        "HPV 81型",
+        "人乳头瘤病毒81型",
+        "HPV低危亚型81"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒81型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv54",
+      "displayName": "人乳头瘤病毒54型",
+      "categoryKey": "infection_immunity",
+      "order": 119,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-54型",
+        "HPV54型",
+        "HPV 54型",
+        "人乳头瘤病毒54型",
+        "HPV低危亚型54"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒54型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv61",
+      "displayName": "人乳头瘤病毒61型",
+      "categoryKey": "infection_immunity",
+      "order": 120,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-61型",
+        "HPV61型",
+        "HPV 61型",
+        "人乳头瘤病毒61型",
+        "HPV低危亚型61"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒61型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv40",
+      "displayName": "人乳头瘤病毒40型",
+      "categoryKey": "infection_immunity",
+      "order": 121,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-40型",
+        "HPV40型",
+        "HPV 40型",
+        "人乳头瘤病毒40型",
+        "HPV低危亚型40"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒40型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv43",
+      "displayName": "人乳头瘤病毒43型",
+      "categoryKey": "infection_immunity",
+      "order": 122,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-43型",
+        "HPV43型",
+        "HPV 43型",
+        "人乳头瘤病毒43型",
+        "HPV低危亚型43"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒43型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv42",
+      "displayName": "人乳头瘤病毒42型",
+      "categoryKey": "infection_immunity",
+      "order": 123,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-42型",
+        "HPV42型",
+        "HPV 42型",
+        "人乳头瘤病毒42型",
+        "HPV低危亚型42"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒42型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv11",
+      "displayName": "人乳头瘤病毒11型",
+      "categoryKey": "infection_immunity",
+      "order": 124,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-11型",
+        "HPV11型",
+        "HPV 11型",
+        "人乳头瘤病毒11型",
+        "HPV低危亚型11"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒11型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "infectious_hpv6",
+      "displayName": "人乳头瘤病毒6型",
+      "categoryKey": "infection_immunity",
+      "order": 125,
+      "kind": "categorical",
+      "valueType": "positive_negative",
+      "specimen": "other",
+      "defaultUnit": null,
+      "unitDimension": "categorical",
+      "aliases": [
+        "HPV-6型",
+        "HPV6型",
+        "HPV 6型",
+        "人乳头瘤病毒6型",
+        "HPV低危亚型6"
+      ],
+      "allowedUnits": [],
+      "sectionHints": [
+        "HPV",
+        "人乳头瘤病毒",
+        "宫颈筛查",
+        "妇科"
+      ],
+      "explanation": "人乳头瘤病毒6型的独立定性分型检测结果，应结合同次检测方法与原报告判读，不与多型合并结果或病毒载量合并。"
+    },
+    {
+      "canonicalKey": "glucose_fructosamine",
+      "displayName": "果糖胺",
+      "categoryKey": "glucose_metabolism",
+      "order": 33,
+      "kind": "quantitative",
+      "valueType": "numeric",
+      "specimen": "serum",
+      "defaultUnit": "μmol/L",
+      "unitDimension": "molar_concentration",
+      "aliases": [
+        "果糖胺",
+        "血清果糖胺",
+        "糖化血清蛋白-果糖胺",
+        "Fructosamine"
+      ],
+      "allowedUnits": [
+        "μmol/L"
+      ],
+      "sectionHints": [
+        "糖代谢",
+        "糖尿病",
+        "生化",
+        "内分泌"
+      ],
+      "explanation": "血清果糖胺定量结果，本定义采用μmol/L口径。保留原报告方法和参考范围，与糖化白蛋白百分比、糖化血红蛋白及其他标定口径分别核对，不由系统换算或计算。"
     }
   ],
   "extensions": [
@@ -6079,7 +6844,8 @@
         "谷氨酰基转肽酶(Y-GT)",
         "Y-GT",
         "血清γ-谷氨酰基转移酶测定",
-        "血清y-谷氨酰基转移酶测定"
+        "血清y-谷氨酰基转移酶测定",
+        "Gamma-谷氨酰氨基转移酶"
       ],
       "sectionHints": [
         "肝功能",
@@ -6639,6 +7405,16 @@
       "sectionHints": [
         "血常规",
         "全血细胞"
+      ]
+    },
+    {
+      "canonicalKey": "electrolyte_phosphorus",
+      "aliases": [
+        "血清磷"
+      ],
+      "sectionHints": [
+        "电解质",
+        "生化"
       ]
     }
   ],

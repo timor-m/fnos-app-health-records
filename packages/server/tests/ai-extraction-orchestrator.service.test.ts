@@ -145,6 +145,52 @@ async function withReport(
   }
 }
 
+test('a pending summary observation merges only with one unambiguous detailed examination', async () => {
+  await withReport(2, async ({ reportId }) => {
+    const base = { itemCode: null, normalizedName: null, resultText: '7', numericValue: 7,
+      unit: 'U/L', referenceLow: null, referenceHigh: null, referenceText: null, abnormalFlag: null, method: null };
+    const merged = deduplicateReportObservations(reportId, [
+      { ...base, sectionName: '异常指标汇总', itemName: '合成指标', evidence: [{ pageNumber: 1, quote: '合成指标 | 7 | U/L' }] },
+      { ...base, sectionName: '生化检验明细', itemName: '合成指标', evidence: [{ pageNumber: 2, quote: '合成指标 | 7 | U/L' }] },
+    ]);
+    assert.equal(merged.length, 1);
+    assert.equal(merged[0].evidence.length, 2);
+    assert.equal(merged[0].evidence[0].pageNumber, 2);
+  }, pageNumber => pageNumber === 1
+    ? ['【异常指标汇总】', '项目 | 结果 | 单位', '合成指标 | 7 | U/L']
+    : ['【生化检验明细】', '检测时间：2026-09-08 09:53:09', '项目 | 结果 | 单位', '合成指标 | 7 | U/L']);
+});
+
+test('a summary observation stays separate when multiple detailed examination times exist', async () => {
+  await withReport(3, async ({ reportId }) => {
+    const base = { itemCode: null, normalizedName: null, resultText: '7', numericValue: 7,
+      unit: 'U/L', referenceLow: null, referenceHigh: null, referenceText: null, abnormalFlag: null, method: null };
+    const merged = deduplicateReportObservations(reportId, [
+      { ...base, sectionName: '异常指标汇总', itemName: '合成指标', evidence: [{ pageNumber: 1, quote: '合成指标 | 7 | U/L' }] },
+      { ...base, sectionName: '生化检验明细', itemName: '合成指标', evidence: [{ pageNumber: 2, quote: '合成指标 | 7 | U/L' }] },
+      { ...base, sectionName: '生化检验明细', itemName: '合成指标', evidence: [{ pageNumber: 3, quote: '合成指标 | 7 | U/L' }] },
+    ]);
+    assert.equal(merged.length, 3);
+  }, pageNumber => pageNumber === 1
+    ? ['【异常指标汇总】', '项目 | 结果 | 单位', '合成指标 | 7 | U/L']
+    : ['【生化检验明细】', `检测时间：2026-09-0${pageNumber + 1} 09:53:09`, '项目 | 结果 | 单位', '合成指标 | 7 | U/L']);
+});
+
+test('identical pending-time pages collapse into one observation without merging different pages', async () => {
+  await withReport(3, async ({ reportId, jobId }) => {
+    const output = await executeAiExtractionPlan(jobId, reportId, async input => ({
+      ...normalizeAiExtraction({ reportType: 'laboratory', observations: [{
+        itemName: '合成定性项目', resultText: '阳性(+)', referenceText: '阴性(-)',
+        evidence: [{ pageNumber: input.pageNumbers?.[0] || 1, quote: '合成定性项目 | 阳性(+) | 阴性(-)' }],
+      }] }),
+      provider: 'test', model: 'test', promptVersion: 'test', rawResponseJson: '{}',
+      promptTokens: 0, completionTokens: 0, elapsedMs: 0,
+    }));
+    persistAiExtraction(reportId, jobId, output.result, output.inputCharacters);
+    assert.equal(getDatabase().prepare('SELECT COUNT(*) AS n FROM observations WHERE report_id=?').get(reportId)?.n, 1);
+  }, () => ['检验报告', '项目 | 结果 | 参考范围', '合成定性项目 | 阳性(+) | 阴性(-)']);
+});
+
 test('paired project groups accept their own AI results and reject cross-group substitutions', async () => {
   await withReport(1, async ({ reportId, jobId }) => {
     const raw = [
@@ -346,6 +392,54 @@ test('unsafe coordinate rows accept a detached result cell but reject a referenc
   });
 });
 
+test('qualitative coordinate evidence accepts the result cell and rejects the reference cell', async () => {
+  await withReport(1, async ({ jobId, reportId }) => {
+    const raw = [
+      { id: 'qual-section', text: '【血常规】', box: [50, 0, 150, 18] },
+      { id: 'qual-header-name', text: '项目名称', box: [50, 20, 180, 40] },
+      { id: 'qual-header-result', text: '结果', box: [300, 20, 380, 40] },
+      { id: 'qual-header-unit', text: '单位', box: [500, 20, 560, 40] },
+      { id: 'qual-header-reference', text: '参考范围', box: [700, 20, 800, 40] },
+      { id: 'qual-name', text: '合成定性项目', box: [50, 80, 220, 104] },
+      { id: 'qual-result', text: '阳性(+)', box: [300, 80, 380, 104] },
+      { id: 'qual-unit', text: 's/co', box: [500, 80, 560, 104] },
+      { id: 'qual-reference', text: '阴性(-)', box: [700, 80, 800, 104] },
+    ].map((line) => ({ ...line, confidence: line.id === 'qual-name' ? .61 : .99, tableUnsafe: true }));
+    getDatabase().prepare('UPDATE ocr_results SET lines_json = ?').run(JSON.stringify(raw));
+    const executor: AiExecutor = async (input) => ({
+      provider: 'test', model: 'test', promptVersion: 'test',
+      ...normalizeAiExtraction(input.promptMode === 'supplement' ? {} : { observations: [
+        { itemName: '合成定性', resultText: '阳性(+)', unit: 's/co', sectionName: '甲状腺彩超',
+          evidence: [{ pageNumber: 1, quote: 'unmatched row quote' }] },
+        { itemName: '合成定性', resultText: '阴性(-)', unit: 's/co', sectionName: '甲状腺彩超',
+          evidence: [{ pageNumber: 1, quote: 'unmatched reference quote' }] },
+      ] }),
+      rawResponseJson: '{}', promptTokens: 1, completionTokens: 1, elapsedMs: 1,
+    });
+    const execution = await executeAiExtractionPlan(jobId, reportId, executor);
+    assert.equal(execution.result.fields.observations.length, 1);
+    assert.equal(execution.result.fields.observations[0]?.resultText, '阳性(+)');
+    assert.equal(execution.result.fields.observations[0]?.sectionName, '血常规');
+    assert.equal(execution.result.evidenceValidation?.rejectedObservations, 1);
+    persistAiExtraction(reportId, jobId, {
+      ...execution.result,
+      fields: {
+        ...execution.result.fields,
+        observations: execution.result.fields.observations.map(item => ({
+          ...item,
+          sectionName: '甲状腺彩超',
+          evidence: item.evidence.map(entry => ({ ...entry, sourceLineId: undefined })),
+        })),
+      },
+    }, execution.inputCharacters);
+    const persisted = getDatabase().prepare(
+      'SELECT result_text AS resultText, section_name AS sectionName FROM observations WHERE report_id = ?'
+    ).all(reportId) as Array<{ resultText: string; sectionName: string | null }>;
+    assert.deepEqual(persisted.map(item => item.resultText), ['阳性(+)']);
+    assert.equal(persisted[0]?.sectionName, '血常规');
+  });
+});
+
 test('single-result headers allow coordinate recovery when text column mapping misses the result', async () => {
   await withReport(1, async ({ jobId, reportId }) => {
     const raw = [
@@ -411,7 +505,7 @@ test('result cell units keep the full text instead of partial hardcoded matches'
     });
     const execution = await executeAiExtractionPlan(jobId, reportId, executor);
     const units = execution.result.fields.observations.map((item) => item.unit);
-    assert.deepEqual(units, ['umol/L', 'umol/L', 'mmol/L']);
+    assert.deepEqual(units, ['μmol/L', 'μmol/L', 'mmol/L']);
   });
 });
 
@@ -1369,6 +1463,30 @@ test("processes 24 pages and 200 dense indicators end to end without a real prov
   });
 });
 
+test("unit failure events retain bounded upstream diagnostics without response bodies", async () => {
+  await withReport(1, async ({reportId, jobId}) => {
+    for (const kind of ['timeout', 'synthetic-private-marker']) {
+      const events: Array<{type: string; detail: Record<string, unknown>}> = [];
+      const executor: AiExecutor = async () => {
+        throw Object.assign(new Error('AI 上游服务响应超时'), {
+          code: 'AI_HTTP_502', upstreamStatus: 502, upstreamFailureKind: kind,
+          elapsedMs: 48000, upstreamDetail: 'synthetic-private-marker',
+        });
+      };
+      await assert.rejects(() => executeAiExtractionPlan(jobId, reportId, executor, {
+        onEvent: event => events.push(event),
+      }), /AI 上游服务响应超时/);
+      const failure = events.find(event => event.type === 'unit_failed');
+      assert.ok(failure);
+      assert.equal(failure.detail.upstreamStatus, 502);
+      assert.equal(failure.detail.elapsedMs, 48000);
+      assert.equal(failure.detail.upstreamFailureKind, kind === 'timeout' ? 'timeout' : undefined);
+      assert.equal('upstreamDetail' in failure.detail, false);
+      assert.ok(!JSON.stringify(events).includes('synthetic-private-marker'));
+    }
+  });
+});
+
 test("resumes a concurrently processed extraction without calling completed units again", async () => {
   await withReport(18, async ({ reportId, jobId }) => {
     let calls = 0;
@@ -2036,6 +2154,54 @@ test("restores the full BMI item name and unit from table evidence", async () =>
   ]);
 });
 
+test('history cells persist while an unqualified ultrasound caliper label is rejected', async () => {
+  await withReport(1, async ({reportId, jobId}) => {
+    const output = await executeAiExtractionPlan(jobId, reportId, async () => ({
+      ...normalizeAiExtraction({reportType: 'checkup', observations: [{
+        itemName: 'L', resultText: '1.5', numericValue: 1.5, unit: 'cm',
+        evidence: [{pageNumber: 1, quote: 'L 1.5 cm'}],
+      }]}),
+      provider: 'test', model: 'test', promptVersion: 'test', rawResponseJson: '{}',
+      promptTokens: 0, completionTokens: 0, elapsedMs: 0,
+    }));
+    const observations = output.result.fields.observations;
+    assert.equal(observations.length, 4);
+    assert.ok(observations.every(o => o.itemName !== 'L' && o.resultText === '无特殊'));
+    persistAiExtraction(reportId, jobId, output.result, output.inputCharacters);
+    assert.equal(getDatabase().prepare('SELECT COUNT(*) AS n FROM observations WHERE report_id=?').get(reportId)?.n, 4);
+  }, () => [
+    '超声检查报告单', 'L 1.5 cm', '【外科】',
+    '既往史(外) | 无特殊 |  |', '手术史名称 | 无特殊 |  |',
+    '外伤史部位 | 无特殊 |  |', '过敏 | 无特殊 |  |',
+  ]);
+});
+
+test('shared-unit bilateral cells persist both sides when AI omits the measurements', async () => {
+  await withReport(1, async ({reportId, jobId}) => {
+    const raw = [
+      {id: 'shared-title', text: '【动脉功能检查】', confidence: .99, box: [0, 0, 170, 25]},
+      ...['右：1315', '左：1395', '2000', 'PWV(cm/s)', '√R', 'LD', '血管模型'].map((text, index) => ({
+        id: `shared-cell-${index}`, text, confidence: .99,
+        box: [index * 180, 50, index * 180 + 150, 75], tableUnsafe: true,
+      })),
+    ];
+    getDatabase().prepare('UPDATE ocr_results SET lines_json=? WHERE page_id=?').run(JSON.stringify(raw), 'page-1');
+    const output = await executeAiExtractionPlan(jobId, reportId, async () => ({
+      ...normalizeAiExtraction({reportType: 'functional', observations: []}),
+      provider: 'test', model: 'test', promptVersion: 'test', rawResponseJson: '{}',
+      promptTokens: 0, completionTokens: 0, elapsedMs: 0,
+    }));
+    assert.deepEqual(output.result.fields.observations.map(o => [o.itemName, o.numericValue, o.unit]), [
+      ['PWV（右）', 1315, 'cm/s'], ['PWV（左）', 1395, 'cm/s'],
+    ]);
+    persistAiExtraction(reportId, jobId, output.result, output.inputCharacters);
+    const saved = getDatabase().prepare('SELECT item_name AS name, numeric_value AS value, unit FROM observations WHERE report_id=? ORDER BY item_name').all(reportId);
+    assert.equal(saved.length, 2);
+    assert.deepEqual(saved.map(row => row.value).sort(), [1315, 1395]);
+    assert.ok(saved.every(row => row.unit === 'cm/s'));
+  });
+});
+
 test("fills bilateral ABI and baPWV locally and removes a generic value from the same evidence", async () => {
   await withReport(1, async ({ reportId, jobId }) => {
     let calls = 0;
@@ -2242,6 +2408,37 @@ test("validates actual result column after abbreviation with an abnormal flag he
     const execution = await executeAiExtractionPlan(jobId, reportId, executor);
     assert.ok(execution.result.fields.observations.some(item => item.itemName === "尿比重" && item.numericValue === 1.015));
   }, () => ["【尿常规】", "项目名称 | 缩写 | 结果 | 单位 | 异常 | 参考范围", "尿比重 | SG | 1.015 | | | 1.005-1.030"]);
+});
+
+test('fused code result rows persist deterministic values over AI column substitutions', async () => {
+  await withReport(1, async ({ reportId, jobId }) => {
+    const raw: any[] = [];
+    const add = (id: string, text: string, x: number, y: number) => raw.push({
+      id, text, confidence: .99, tableUnsafe: true, box: [x, y, x + 100, y + 20],
+    });
+    add('section', '【尿常规】', 0, 0);
+    ['项目', '简称 结果', '标志', '单位', '参考区间'].forEach((text, index) => add(`header-${index}`, text, index * 200, 30));
+    add('name', '合成定性项目甲', 0, 70); add('code', 'SYN1', 200, 70);
+    add('result', '阳性(1+)', 400, 70); add('arrow', '↑', 486, 70);
+    raw.find(line => line.id === 'result').box = [400, 70, 436, 90];
+    raw.find(line => line.id === 'arrow').box = [486, 70, 496, 90];
+    add('unit', '-', 600, 70); add('reference', '阴性', 800, 70);
+    getDatabase().prepare('UPDATE ocr_results SET lines_json = ?').run(JSON.stringify(raw));
+    const executor: AiExecutor = async () => ({
+      provider: 'test', model: 'test', promptVersion: 'test',
+      ...normalizeAiExtraction({ reportType: 'laboratory', observations: [{
+        itemName: '合成定性项目甲', resultText: 'SYN1', unit: '-',
+        evidence: [{ pageNumber: 1, quote: '合成定性项目甲 | SYN1 | 阳性(1+) ↑ | - | 阴性' }],
+      }] }),
+      rawResponseJson: '{}', promptTokens: 1, completionTokens: 1, elapsedMs: 1,
+    });
+    const execution = await executeAiExtractionPlan(jobId, reportId, executor);
+    const matches = execution.result.fields.observations.filter(item => item.itemName === '合成定性项目甲');
+    assert.equal(matches.length, 1);
+    assert.equal(matches[0].resultText, '阳性(1+)');
+    assert.equal(matches[0].unit, null);
+    assert.equal(matches[0].abnormalFlag, 'high');
+  });
 });
 
 test("processes every omission candidate when one page contains more than thirty rows", async () => {

@@ -2,9 +2,10 @@ import { wrappedTableNameGroups } from "../utils/wrapped-table-name";
 import { createHash } from "node:crypto";
 import { measurementEvidenceRegions } from '../utils/measurement-bound';
 import { duplicatedOcrCodeName, duplicatedOcrResultName, isOcrTableQualitativeResult, recoverHeaderAlignedTable, uncoveredOcrResultIds, validOcrTableCell, type OcrTableCell } from "./ocr-table-structure";
-import { normalizeOcrTableHeader, isExplicitOcrTableHeader, isCurrentResultColumn, splitOcrTableCells, mappedOcrMeasurement, ocrProjectColumnGroups } from "./ocr-table-columns";
+import { normalizeOcrTableHeader, isExplicitOcrTableHeader, isCurrentResultColumn, splitOcrTableCells, mappedOcrMeasurement, ocrProjectColumnGroups, alignedOcrTableCells, hasDetachedCodeColumnRecovery, tableColumnsForRow } from "./ocr-table-columns";
 import {
   measurementUnitPattern,
+  canonicalMeasurementUnit,
   inferUnknownUnit,
 } from "./measurement-units.service";
 import { createError } from "h3";
@@ -38,7 +39,7 @@ import {
 } from "./report-content-classifier.service";
 
 export const aiInputPlanningPolicy = {
-  version: "ocr-unit-plan-v27-original-narratives",
+  version: "ocr-unit-plan-v38-complete-ordinal-facts",
   targetCharacters: 8_000,
   maxPagesPerUnit: 12,
   maxSparsePagesPerUnit: 24,
@@ -273,7 +274,7 @@ export type AiExtractionPlan = {
 };
 
 const sectionHeadingPattern =
-  /^(一般检查|基础测量|体格检查|内科|外科|眼科|耳鼻喉科?|口腔科?|妇科|检验检查|血液常规|血常规|便常规|尿常规|肝功能|肾功能|血脂|血糖|电解质|甲状腺功能|动脉粥样硬化指数|肿瘤标志物|功能检查|影像检查|超声检查|彩超|心电图|肺功能|骨密度|呼气试验|检查所见|检查结论|影像所见|影像结论|诊断意见|总检结论|体检综述|阳性发现|异常汇总|异常结果与健康建议|本次体检的异常结果汇总及建议|建议|主诉|现病史|既往史|门诊诊断|处理意见|处置|入院诊断|出院诊断|住院经过|手术经过|出院用药|出院医嘱|病理诊断|肉眼所见|镜下所见|免疫组化|病理分级|病理分期|处方)(?:[（(].*?[）)]|[一二三四五六七八九十\d]+项|[:：]|\s|$)/;
+  /^(一般检查|基础测量|体格检查|内科|外科|眼科|耳鼻喉科?|口腔科?|妇科|检验检查|血液常规|血常规(?:五分类|三分类)?|便常规|尿常规|肝功能|肾功能|血脂|血糖|电解质|甲状腺功能|动脉粥样硬化指数|肿瘤标志物|功能检查|影像检查|超声检查|彩超|心电图|肺功能|骨密度|呼气试验|检查所见|检查结论|影像所见|影像结论|诊断意见|总检结论|体检综述|阳性发现|异常汇总|异常结果与健康建议|本次体检的异常结果汇总及建议|建议|主诉|现病史|既往史|门诊诊断|处理意见|处置|入院诊断|出院诊断|住院经过|手术经过|出院用药|出院医嘱|病理诊断|肉眼所见|镜下所见|免疫组化|病理分级|病理分期|处方)(?:[【\[（(].*?[】\]）)]|[一二三四五六七八九十\d]+项|[:：]|\s|$)/;
 const tableHeaderPattern =
   /(?:项目|名称|参数).{0,20}(?:结果|测定值|检查结果).{0,30}(?:参考|范围|单位|历史|既往|上次|前次|预测|预计|目标|仪器范围|测量范围|检测范围|线性范围)|(?:结果|测定值).{0,20}(?:单位|参考)|(?:项目|名称|参数).{0,20}(?:实测值?|测量值).{0,30}(?:预测|预计|%\s*预测|单位|参考)|(?:实测值?|测量值).{0,20}(?:预测|预计)|(?:预测|预计).{0,20}(?:实测值?|测量值)/;
 const tcdTableHeaderPattern =
@@ -720,7 +721,7 @@ function exactDictionaryFactsForName(
   const normalized = name.normalize("NFKC").trim();
   const codeMatches = [...normalized.matchAll(/\(([^()]*)\)/g)]
     .map((match) => match[1].trim())
-    .filter((value) => /^[A-Za-z][A-Za-z0-9.+#%]{0,15}$/.test(value));
+    .filter((value) => /^[A-Za-z][A-Za-z0-9.+#%-]{0,15}$/.test(value));
   const withoutCodes = codeMatches.length
     ? normalized.replace(/\([^()]*\)/g, " ").trim()
     : normalized;
@@ -2073,10 +2074,9 @@ function canJoinWrappedTableName(first: string, second: string, aliases: Prepare
   const secondFacts = exactDictionaryFactsForName(second, aliases);
   // Unfamiliar names remain candidates. Two independently known identities
   // must never turn into a new name merely because their boxes are adjacent.
-  return facts.length <= 1 && (facts.length > 0 || (!firstFacts.length && !secondFacts.length))
-    && !(!facts.length && /^(?:请|建议|备注|说明|参考|审核|签名|报告|咨询)/.test(second.trim()))
-    && !(firstFacts.length && secondFacts.length)
-    && firstFacts.every(fact => fact.canonicalKey === facts[0]?.canonicalKey);
+  const qualifiedCodeContinuation = /^(?:[\u3400-\u9fff]+[（(]|\[[A-Za-z])/.test(second.trim());
+  return facts.length <= 1 && (!secondFacts.length || qualifiedCodeContinuation)
+    && !(!facts.length && /^(?:请|建议|备注|说明|参考|审核|签名|报告|咨询)/.test(second.trim()));
 }
 
 /* 只恢复二至四行项目名与右侧单一数值，不推断多结果表或任意合并单元格。
@@ -2085,13 +2085,14 @@ function canJoinWrappedTableName(first: string, second: string, aliases: Prepare
 function mergeWrappedTableNames(
   lines: PlannedOcrLine[],
   aliases: PreparedDictionaryAliases,
+  unitPattern: RegExp,
 ) {
   const positioned = lines.flatMap(line => {
     const rect = boxRect(line.box);
     return rect ? [{ line, rect }] : [];
   });
   const pieces = positioned.filter(({ line }) => !line.boundary
-    && /^[\p{L}\p{N}（）().+%\/-]+$/u.test(line.text.trim()));
+    && /^[\p{L}\p{N}（）()〔〕\[\].+%#&\/-]+$/u.test(line.text.trim()));
   const groups = wrappedTableNameGroups(pieces, item => item.rect, item => item.line.text.trim(),
     (first, second) => canJoinWrappedTableName(first, second, aliases),
     group => {
@@ -2100,10 +2101,14 @@ function mergeWrappedTableNames(
       const right = Math.max(...group.map(item => item.rect.right));
       const band = positioned.filter(item => !group.includes(item) && item.rect.bottom > a.top && item.rect.top < b.bottom);
       if (band.some(item => item.rect.left < right + height * .5)) return false;
-      const values = band.filter(item => isStrictVisualNumericCell(item.line));
-      if (values.length !== 1) return false;
-      const value = values[0].rect;
-      return value.top >= a.top - height * .25 && value.bottom <= b.bottom + height * .25
+      const values = band.filter(item => isStrictVisualNumericCell(item.line) || resultCellPattern.test(item.line.text.trim()));
+      const numericValues = values.filter(item => /\d/.test(item.line.text));
+      const primaryValues = numericValues.length ? numericValues : values;
+      if (primaryValues.length !== 1) return false;
+      const value = primaryValues[0].rect;
+      const qualitativeResult = !/\d/.test(primaryValues[0].line.text);
+      return (!qualitativeResult || verticalOverlap(value, b) >= 0.2)
+        && value.top >= a.top - height * .25 && value.bottom <= b.bottom + height * .25
         && !band.some(item => item.rect.left < value.left);
     });
   const consumed = new Set(groups.flatMap(group => group.slice(1).map(item => item.line)));
@@ -2123,6 +2128,24 @@ function mergeWrappedTableNames(
   });
 }
 
+function isOffsetNameResultPair(row: PositionedVisualRow, line: PlannedOcrLine, rect: BoxRect, unitPattern: RegExp) {
+  if (row.lines.length !== 1 || !row.rects.length) return false;
+  const other = row.lines[0];
+  const otherRect = row.rects[0];
+  const overlap = verticalOverlap(otherRect, rect);
+  if (overlap < 0.25 || overlap >= 0.55) return false;
+  const isName = (value: string) => /[\p{L}\u3400-\u9fff]{2,}/u.test(value.trim()) &&
+    !/[\d。；;：:]/.test(value) && !isNonResultNoise(value);
+  const isResult = (value: string) => inlineNumericValuePattern(unitPattern).test(value.trim()) ||
+    inlineCategoricalValuePattern.test(value.trim());
+  const pairs = [
+    { name: other, nameRect: otherRect, result: line, resultRect: rect },
+    { name: line, nameRect: rect, result: other, resultRect: otherRect },
+  ];
+  return pairs.some(pair => isName(pair.name.text) && isResult(pair.result.text) &&
+    pair.nameRect.right <= pair.resultRect.left + Math.min(rectHeight(pair.nameRect), rectHeight(pair.resultRect)) * 0.25);
+}
+
 function reconstructPageLayout(
   lines: PlannedOcrLine[],
   aliases: PreparedDictionaryAliases,
@@ -2130,7 +2153,7 @@ function reconstructPageLayout(
 ) {
   // The helper checks the name/result coordinates locally and retains lines
   // without boxes. An unrelated unpositioned footer must not disable wrapping.
-  lines = mergeWrappedTableNames(lines, aliases);
+  lines = mergeWrappedTableNames(lines, aliases, unitPattern);
   /* 每行坐标只解析一次；行包围盒随行合并增量维护，避免排序和行匹配里重复 boxRect。 */
   const rects = lines.map((line) => boxRect(line.box));
   const positioned = rects.filter((rect) => rect !== null);
@@ -2175,7 +2198,7 @@ function reconstructPageLayout(
       if (candidate.lines.some((item) => isCoordinateSyntheticLine(item)))
         continue;
       if (
-        verticalOverlap(candidate.bounds, rect) >= 0.55 &&
+        (verticalOverlap(candidate.bounds, rect) >= 0.55 || isOffsetNameResultPair(candidate, line, rect, unitPattern)) &&
         candidate.rects.every((item) => horizontalOverlap(item, rect) < 0.25)
       ) {
         row = candidate;
@@ -2337,6 +2360,35 @@ function cleanSectionHeading(value: string) {
   );
 }
 
+/*
+ * “【备注: 无】”“【检测机构: …】”也会被 OCR 标成 section 边界，
+ * 但它们不是检查分组；当成章节会把后续指标整体挂到“备注: 无”下。
+ */
+const administrativeHeadingPattern =
+  /^(?:备\s*注|说\s*明|医\s*师|检验者|审核者|检查者|检测时间|报告时间|样本类型|样本性状|检测机构|检验机构|打印时间)/;
+
+function isAdministrativeHeading(value: string) {
+  return administrativeHeadingPattern.test(value.trim());
+}
+
+const bracketedHeadingCellPattern = /^【\s*([^】]{1,24}?)\s*】/;
+
+/*
+ * 检验报告常把“【血常规】 | 检测机构 … | 检测时间 …”压在一行，整行因此归为
+ * metadata，不会走 section 边界分支；若继续沿用上一行章节，血常规、尿常规、
+ * 生化检测的指标都会挂到上一个彩超/检查名下。表行首格带【…】且不是管理标签时，
+ * 视为新的检验分组标题。
+ */
+function embeddedPanelHeading(text: string) {
+  const cells = splitTableCells(text);
+  if (cells.length < 2) return null;
+  const match = bracketedHeadingCellPattern.exec(cells[0] ?? "");
+  if (!match) return null;
+  const heading = match[1].replace(/[:：]\s*$/, "").trim();
+  if (!heading || /[:：]/.test(heading) || isAdministrativeHeading(heading)) return null;
+  return heading;
+}
+
 function cleanContextLabel(value: string) {
   return value
     .replace(/^【\s*|\s*】$/g, "")
@@ -2486,7 +2538,7 @@ function isMetadataRow(text: string) {
 }
 
 const resultCellPattern =
-  /^[↑↓▲▼⬆⬇↗↘]?\s*(?:<=|>=|<|≤|>|≥)?\s*(?:[-+±]+|[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?|阴性|阳性|弱阳性|正常|异常|未见(?:异常)?|可见|无特殊)(?:\s|$|[↑↓▲▼⬆⬇])/;
+  /^[↑↓▲▼⬆⬇↗↘]?\s*(?:<=|>=|<|≤|>|≥)?\s*(?:[-+±]+|[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?|阴性|阳性|弱阳性|正常|异常|未见(?:异常)?|可见|无特殊|(?:AB|A|B|O)型)(?:\s|[(（]|$|[↑↓▲▼⬆⬇])/;
 const reportHeadingPattern =
   /(?:(?:检验|检查|体检|超声|心电图|病理|门诊|住院|出院|动脉阻塞|动脉功能).{0,18}|人体成(?:分|份)(?:分析)?)(?:报告|报告单)$/;
 
@@ -2728,17 +2780,16 @@ function isTcdGraphicVesselLabelText(text: string) {
   );
 }
 
-function isTcdGraphicLabelRow(
+function isGraphicLabelRow(
   line: PlannedOcrLine,
   section: string | null,
   reportSection: string | null,
+  tableHeader: string[] | null,
 ) {
-  if (
-    !tcdReportContextPattern.test(
-      [section, reportSection].filter(Boolean).join(" "),
-    )
-  )
-    return false;
+  const context = [section, reportSection].filter(Boolean).join(' ');
+  if (!tableHeader && line.sourceCells.length === 1 && ultrasoundReportContextPattern.test(context)
+    && /^[LR]\s+\d+(?:\.\d+)?\s*(?:cm|mm)$/i.test(line.text.normalize('NFKC').trim())) return true;
+  if (!tcdReportContextPattern.test(context)) return false;
   const text = line.text.trim();
   const cells = splitTableCells(text).filter(Boolean);
   if (cells.length && cells.every(isTcdGraphicVesselLabelText)) return true;
@@ -2820,10 +2871,18 @@ function stripTrailingAdministrativeLabelCells(line: PlannedOcrLine) {
  * 双值（120/80mmHg）或值后粘连叙述（“，建议复查”）不匹配，保持交 AI。
  */
 const inlineCategoricalValuePattern =
-  /^(?:[-+±]+|阴性|阳性|弱阳性|正常|异常|未见(?:异常)?|可见)$/;
+  /^(?:[-+±]+|阴性|阳性|弱阳性|正常|异常|未见(?:异常)?|可见|无特殊)$/;
+const parenthesizedChineseMeasurementUnits = "分钟|小时|毫克|微克|毫升|毫米|厘米|微米|个月|个|次|天|周|月|年|岁|克";
+function parenthesizedResultUnit(value: string, unitPattern: RegExp) {
+  const match = value.normalize("NFKC").trim().match(/[（(]([^（）()]{1,20})[）)]\s*[↑↓▲▼⬆⬇]?$/);
+  if (!match || !/^(?:<=|>=|<|≤|>|≥)?\s*[-+]?\d/.test(value.trim())) return null;
+  const unit = match[1].trim();
+  return new RegExp(`^(?:${unitPattern.source}|${parenthesizedChineseMeasurementUnits})$`, "i").test(unit) ? unit : null;
+}
+
 function inlineNumericValuePattern(unitPattern: RegExp) {
   return new RegExp(
-    `^(?:<|<=|≤|>|>=|≥)?\\s*[-+]?\\d+(?:\\.\\d+)?(?:\\s*(?:${unitPattern.source}))?\\s*[↑↓▲▼⬆⬇]?\\s*$`,
+    `^(?:<|<=|≤|>|>=|≥)?\\s*[-+]?\\d+(?:\\.\\d+)?(?:\\s*(?:${unitPattern.source})|\\s*[（(](?:${unitPattern.source}|${parenthesizedChineseMeasurementUnits})[）)])?\\s*[↑↓▲▼⬆⬇]?\\s*$`,
     "i",
   );
 }
@@ -3069,8 +3128,7 @@ function conservativeUnknownUnit(value: string) {
 
 function knownUnitFromResult(value: string, unitPattern: RegExp) {
   if (/^(?:阴性|阳性|弱阳性|正常|异常|未见(?:异常)?|未检出|可见)$/.test(value.trim())) return null;
-  const matched = value.match(unitPattern)?.[0];
-  return matched ? matched.replace(/\s+/g, "") : null;
+  return parenthesizedResultUnit(value, unitPattern) || value.match(unitPattern)?.[0]?.replace(/\s+/g, "") || null;
 }
 
 function minimumKnownConfidence(cells: Array<{ confidence?: number | null }>) {
@@ -3088,9 +3146,13 @@ function sourceRefForCells(
     headerIndices?: number[];
   } = {},
 ): LocalObservationSourceRef {
-  const cells = cellIndices.flatMap((index) =>
+  let cells = cellIndices.flatMap((index) =>
     line.sourceCells[index] ? [line.sourceCells[index]] : [],
   );
+  if (text.trim() && !cells.some(cell => cell.text.trim() === text.trim())) {
+    const exact = line.sourceCells.filter(cell => cell.text.trim() === text.trim());
+    if (exact.length === 1) cells = exact;
+  }
   const sourceLineIds = [
     ...new Set(cells.flatMap((cell) => cell.sourceLineIds)),
   ];
@@ -3159,6 +3221,82 @@ function embeddedHeaderReference(
     : { low: null, high: null, text: null };
 }
 
+function alignLocalObservationSourceCells(line: PlannedOcrLine, cells: string[]) {
+  const rawCells = splitTableCells(line.text);
+  if (rawCells.length === cells.length + 1 && line.sourceCells.length === rawCells.length
+    && rawCells.slice(1).every((cell, index) => cell === cells[index])) {
+    return { ...line, sourceCells: line.sourceCells.slice(1) };
+  }
+  return line;
+}
+
+function rowTableHeader(
+  text: string,
+  tableHeader: string[] | null,
+  tableHeaderCells: PlannedOcrCell[] | null,
+) {
+  if (!tableHeader) return { columns: tableHeader, cells: tableHeaderCells };
+  const originalHeader = tableHeader;
+  const columns = tableColumnsForRow(text, tableHeader);
+  let cells = tableHeaderCells;
+  if (cells) {
+    const flagIndex = originalHeader.findIndex(cell => /^(?:标志|标记|提示|异常|异常标志)$/.test(cell));
+    const resultIndex = originalHeader.findIndex(isCurrentResultColumn);
+    const resultCell = cells[resultIndex];
+    const resultSharesCode = resultIndex > 0 && /(?:简称|缩写|代码)/.test(originalHeader[resultIndex - 1])
+      && resultCell?.sourceLineIds.length
+      && resultCell.sourceLineIds.join('\0') === cells[resultIndex - 1]?.sourceLineIds.join('\0');
+    const resultFlagBox = resultSharesCode && flagIndex >= 0 ? cells[flagIndex]?.box : null;
+    if (columns.length < originalHeader.length && flagIndex >= 0) {
+      cells = cells.filter((_, index) => index !== flagIndex);
+    }
+    if (resultFlagBox && resultCell) cells[resultIndex] = { ...resultCell, box: resultFlagBox };
+  }
+  return { columns, cells };
+}
+
+function hasIndependentMeasurementCells(
+  line: PlannedOcrLine,
+  tableHeader: string[] | null,
+  tableHeaderCells: PlannedOcrCell[] | null,
+  allowSerialOffset = false,
+) {
+  if (!tableHeader || !tableHeaderCells || tableHeader.length !== tableHeaderCells.length) return false;
+  const nameIndex = tableHeader.findIndex(cell => (/(?:项目|名称|参数)/.test(cell) || /^项$/.test(cell))
+    && !/(?:结果|单位|参考|预测|预计|实测|测量)/.test(cell));
+  const resultIndex = tableHeader.findIndex(isCurrentResultColumn);
+  const aligned = alignedOcrTableCells(line.text, tableHeader.join(' | ')) || splitTableCells(line.text);
+  const itemText = aligned[nameIndex]?.trim(), resultText = aligned[resultIndex]?.trim();
+  const itemMatches = line.sourceCells.filter(cell => cell.text.trim() === itemText);
+  const resultMatches = line.sourceCells.filter(cell => cell.text.trim() === resultText);
+  const indexedItem = line.sourceCells[nameIndex], indexedResult = line.sourceCells[resultIndex];
+  const itemCell = indexedItem?.text.trim() === itemText ? indexedItem : itemMatches.length === 1 ? itemMatches[0] : undefined;
+  const resultCell = indexedResult?.text.trim() === resultText ? indexedResult : resultMatches.length === 1 ? resultMatches[0] : undefined;
+  const itemRect = boxRect(itemCell?.box), resultRect = boxRect(resultCell?.box);
+  const itemHeaderRect = boxRect(tableHeaderCells[nameIndex]?.box);
+  const resultHeaderRect = boxRect(tableHeaderCells[resultIndex]?.box);
+  if (!itemCell || !resultCell || !itemRect || !resultRect || !itemHeaderRect || !resultHeaderRect
+    || (resultCell.sourceLineIds.length !== 1 && line.tableStructureUnsafe && !/\s[-—–↑↓▲▼⬆⬇↗↘]$/.test(resultText))
+    || [itemCell, resultCell].some(cell => cell.confidence != null && cell.confidence < .65)) return false;
+  const alignedToHeader = (rect: BoxRect, header: BoxRect) => {
+    const tolerance = Math.max(12, rectHeight(header) * 1.5);
+    return rect.left >= header.left - tolerance
+      && Math.abs((rect.left + rect.right) - (header.left + header.right)) / 2
+        <= Math.max(tolerance, (header.right - header.left) * .4);
+  };
+  const itemOffset = itemRect.left - itemHeaderRect.left;
+  const resultOffset = resultRect.left - resultHeaderRect.left;
+  const consistentSerialOffset = allowSerialOffset && itemOffset > 0
+    && Math.abs(itemOffset - resultOffset) <= Math.max(4, rectHeight(itemHeaderRect));
+  const fusedCodeResultHeader = resultIndex > 0 && /(?:简称|缩写|代码)/.test(tableHeader[resultIndex - 1])
+    && tableHeaderCells[resultIndex]?.sourceLineIds.length
+    && tableHeaderCells[resultIndex].sourceLineIds.join('\0') === tableHeaderCells[resultIndex - 1]?.sourceLineIds.join('\0');
+  return itemRect.right <= resultRect.left && verticalOverlap(itemRect, resultRect) >= 0.25
+    && itemCell.sourceLineIds.length > 0
+    && !itemCell.sourceLineIds.some(id => resultCell.sourceLineIds.includes(id))
+    && (consistentSerialOffset || fusedCodeResultHeader || alignedToHeader(resultRect, resultHeaderRect));
+}
+
 function parseLocalObservation(
   line: PlannedOcrLine,
   pageNumber: number,
@@ -3170,12 +3308,18 @@ function parseLocalObservation(
   unitPattern: RegExp,
   patientSex?: PatientSex | null,
 ): LocalObservationFact | null {
+  ({ columns: tableHeader, cells: tableHeaderCells } = rowTableHeader(line.text, tableHeader, tableHeaderCells));
   if (
     line.candidateKind !== "scalar" ||
     (line.confidence !== null && line.confidence < 0.65)
   )
     return null;
-  const explicitMeasurement = Boolean(line.projectHeaderCells && !line.tableStructureUnsafe
+  const cells = alignedOcrTableCells(line.text, tableHeader?.join(' | ')) || splitTableCells(line.text);
+  const serialOffset = line.sourceCells.length === cells.length + 1 && /^\d{1,2}$/.test(line.sourceCells[0]?.text.trim());
+  line = alignLocalObservationSourceCells(line, cells);
+  const explicitMeasurement = Boolean((line.projectHeaderCells || hasIndependentMeasurementCells(line, tableHeader, tableHeaderCells, serialOffset)
+    || !line.sourceCells.some(cell => boxRect(cell.box))
+    || new Set(line.sourceCells.map(cell => cell.sourceLineIds.join('\0'))).size === 1)
     && mappedOcrMeasurement(line.text, tableHeader?.join(' | ')));
   let dictionary =
     line.dictionaryFacts.length > 1
@@ -3207,7 +3351,6 @@ function parseLocalObservation(
       sourceMap: { item: sourceRef, result: sourceRef },
     };
   }
-  const cells = splitTableCells(line.text);
   const singleCell = cells.length < 2;
   /* 名称列兼容“测定项目/检测项目/项目名称”等写法；含结果/单位/参考语义的列不算名称列。 */
   const headerNameIndex = singleCell
@@ -3293,6 +3436,7 @@ function parseLocalObservation(
   const compactApplies = Boolean(compactMatch && compactDictionary);
   let itemName = nameCell;
   let resultText = singleCell ? "" : (cells[resultIndex] || "").trim();
+  let resultMarker: string | null = null;
   if (inlineApplies) {
     itemName = inlineMatch![1].trim();
     resultText = inlineValue;
@@ -3310,8 +3454,17 @@ function parseLocalObservation(
     dictionary = compactDictionary;
   } else {
     if (singleCell || resultIndex < 0 || !nameCell || !resultText) return null;
+    if (explicitMeasurement) {
+      const qualitative = resultText.match(/^(.+?)\s+([↑↓▲▼⬆⬇↗↘—–-])$/);
+      if (qualitative && isOcrTableQualitativeResult(qualitative[1])) {
+        resultText = qualitative[1];
+        resultMarker = qualitative[2];
+      }
+      const flaggedNumeric = resultText.match(/^((?:<=|>=|<|>|≤|≥)?\s*[-+]?\d+(?:\.\d+)?)\s+[-—–]$/);
+      if (flaggedNumeric && inlineNumericValuePattern(unitPattern).test(flaggedNumeric[1])) resultText = flaggedNumeric[1];
+    }
     if (
-      (!resultCellPattern.test(resultText) && !(explicitMeasurement && isOcrTableQualitativeResult(resultText))) ||
+      (!resultCellPattern.test(resultText) && !inlineNumericValuePattern(unitPattern).test(resultText) && !(explicitMeasurement && isOcrTableQualitativeResult(resultText))) ||
       /^\d{4}[-/.年]\d{1,2}/.test(resultText)
     )
       return null;
@@ -3325,12 +3478,20 @@ function parseLocalObservation(
     tableHeader?.findIndex(
       (cell) => referenceColumnRole(cell) === "explicit",
     ) ?? -1;
+  if (unitIndex < 0 && referenceIndex > resultIndex + 1) {
+    const between = cells.flatMap((cell, index) => {
+      if (index <= resultIndex || index >= referenceIndex || !cell.trim()) return [];
+      const normalized = cell.trim();
+      return knownUnitFromResult(normalized, unitPattern) || knownUnitFromResult(normalized.replace(/\s+/g, ""), unitPattern) ? [index] : [];
+    });
+    if (between.length === 1) unitIndex = between[0];
+  }
   const abnormalIndex =
     tableHeader?.findIndex((cell) =>
       /(?:异常|标志|标记|提示|状态)/.test(cell),
     ) ?? -1;
-  const abnormalMarker =
-    abnormalIndex >= 0 ? cells[abnormalIndex]?.trim() || null : null;
+  const abnormalMarker = resultMarker ||
+    (abnormalIndex >= 0 ? cells[abnormalIndex]?.trim() || null : null);
   const adjacentReferenceIndex = unitIndex === resultIndex + 1 ? unitIndex + 1 : resultIndex + 1;
   const adjacentReferenceValue = cells[adjacentReferenceIndex] || null;
   const adjacentReferenceHeader = tableHeader?.[adjacentReferenceIndex] || null;
@@ -3374,7 +3535,8 @@ function parseLocalObservation(
       : null;
   const unit =
     unitIndex >= 0 && cells[unitIndex]
-      ? explicitMeasurement ? credibleRepeatedTableUnit(cells[unitIndex], unitPattern) : cells[unitIndex].trim() || null
+      ? explicitMeasurement ? credibleRepeatedTableUnit(cells[unitIndex], unitPattern)
+        : canonicalMeasurementUnit(cells[unitIndex]) || cells[unitIndex].trim() || null
       : (isOcrTableQualitativeResult(resultText) ? null : knownUnitFromResult(resultText, unitPattern) ||
         conservativeUnknownUnit(resultText)) ||
         inheritedUnit;
@@ -3383,10 +3545,7 @@ function parseLocalObservation(
   );
   const numericValue = numericMatch ? Number(numericMatch[1]) : null;
   if (!dictionary) {
-    const categorical =
-      /^(?:[-+±]+|阴性|阳性|弱阳性|正常|异常|未见(?:异常)?|可见)$/.test(
-        resultText,
-      );
+    const categorical = inlineCategoricalValuePattern.test(resultText);
     const safeBodyCompositionTotal = Boolean(
       inlineApplies &&
       section &&
@@ -3402,12 +3561,24 @@ function parseLocalObservation(
      */
     const structural =
       numericValue !== null &&
-      Boolean(unit) &&
-      (reference.low !== null || reference.high !== null);
+      (reference.low !== null || reference.high !== null) &&
+      (Boolean(unit) || explicitMeasurement);
     // A verified project/result grid establishes the source fact even when
     // its dictionary entry or unit is absent. Keep the source name; dictionary
     // normalization/trend admission still makes its own, separate decision.
-    const verifiedTableFact = explicitMeasurement && (numericValue !== null || categorical || isOcrTableQualitativeResult(resultText));
+    const itemCell = line.sourceCells[nameIndex];
+    const resultCell = line.sourceCells[resultIndex];
+    const itemRect = boxRect(itemCell?.box);
+    const resultRect = boxRect(resultCell?.box);
+    const parenthesizedUnit = parenthesizedResultUnit(resultText, unitPattern);
+    const coordinateUnitFact = Boolean(
+      parenthesizedUnit && numericValue !== null && cells.length <= 3 && !line.tableStructureUnsafe &&
+      itemCell && resultCell && itemRect && resultRect && resultIndex > nameIndex &&
+      itemRect.right <= resultRect.left && verticalOverlap(itemRect, resultRect) >= 0.5 &&
+      !/[。；;]/.test(nameCell) &&
+      !itemCell.sourceLineIds.some(id => resultCell.sourceLineIds.includes(id))
+    );
+    const verifiedTableFact = (explicitMeasurement || coordinateUnitFact) && (numericValue !== null || categorical || isOcrTableQualitativeResult(resultText));
     if (!verifiedTableFact && (!section || (!categorical && !structural && !safeBodyCompositionTotal)))
       return null;
   }
@@ -4220,7 +4391,7 @@ function alignedRowCellIndexes(
   if (
     headerCenters.length === tableHeader.length &&
     rowCenters.length === rowCells.length &&
-    headerCenters.every((center) => center !== null) &&
+    headerCenters.some((center) => center !== null) &&
     rowCenters.every((center) => center !== null)
   ) {
     const result = new Map<number, number>();
@@ -4233,6 +4404,7 @@ function alignedRowCellIndexes(
         headerIndex < headerCenters.length;
         headerIndex += 1
       ) {
+        if (headerCenters[headerIndex] === null) continue;
         const distance = Math.abs(
           center - (headerCenters[headerIndex] as number),
         );
@@ -4256,6 +4428,8 @@ function credibleRepeatedTableUnit(value: string, unitPattern: RegExp) {
     .replace(/\/([munpμµ]?)[lL]{2}$/, '/$1L');
   /* g/L 的 g 被 OCR 成 9 后会形成 9/L；它不是可信单位，宁可留空也不能入库。 */
   if (/^9\/[lL]$/.test(normalized)) return null;
+  const canonical = canonicalMeasurementUnit(normalized);
+  if (canonical) return canonical;
   if (new RegExp(`^(?:${unitPattern.source})$`, 'iu').test(normalized)) return normalized;
   // An explicit unit cell must be consumed in full. A substring such as g or
   // mm inside ug/mL or mmo1/L is a different physical unit, not a fallback.
@@ -4923,8 +5097,127 @@ function recoverGluedNameResult(
   return null;
 }
 
+function parseHeaderlessOrdinalObservation(
+  line: PlannedOcrLine,
+  pageNumber: number,
+  section: string | null,
+  tableHeader: string[] | null,
+  _tableHeaderCells: PlannedOcrCell[] | null,
+  disambiguationSection: string | null,
+  aliases: PreparedDictionaryAliases,
+  unitPattern: RegExp,
+  _patientSex?: PatientSex | null,
+): LocalObservationFact | null {
+  if (tableHeader || line.tableStructureUnsafe || line.candidateKind !== 'scalar'
+    || (line.confidence !== null && line.confidence < .65)) return null;
+  const cells = splitTableCells(line.text).map(cell => cell.trim());
+  if (cells.length < 3 || !/^\d{1,2}$/.test(cells[0]) || !/[\p{L}]/u.test(cells[1])) return null;
+  const itemName = cells[1];
+  if (!itemName || metadataCandidatePattern.test(itemName)) return null;
+  const value = localValueParts(cells[2], unitPattern);
+  if (!value) return null;
+  let unit = value.unit;
+  let unitIndex: number | undefined;
+  let reference: ReturnType<typeof assessObservationReference> | undefined;
+  let referenceIndex: number | undefined;
+  for (let index = 3; index < cells.length; index++) {
+    const cell = cells[index];
+    if (!cell) continue;
+    const candidateUnit = knownUnitFromResult(cell, unitPattern);
+    if (candidateUnit && unitIndex === undefined) {
+      unit = candidateUnit;
+      unitIndex = index;
+      continue;
+    }
+    if (canUseAdjacentReferenceCell({ value: cell }) && referenceIndex === undefined) {
+      reference = assessObservationReference(parseReferenceCell(cell, unitPattern));
+      referenceIndex = index;
+      continue;
+    }
+    if (!/(?:法|术|Performed by)/i.test(cell)) return null;
+  }
+  const dictionary = exactLocalDictionary(itemName, aliases, disambiguationSection);
+  const resultSource = sourceRefForCells(line, [2], value.resultText);
+  const unitSource = unit && unitIndex !== undefined ? sourceRefForCells(line, [unitIndex], unit) : undefined;
+  const referenceSource = reference?.text && referenceIndex !== undefined
+    ? sourceRefForCells(line, [referenceIndex], reference.text) : undefined;
+  const sourceMap = {
+    item: sourceRefForCells(line, [1], itemName), result: resultSource,
+    ...(unitSource ? { unit: unitSource } : {}),
+    ...(referenceSource ? { reference: referenceSource } : {}),
+  };
+  if (Object.values(sourceMap).some(source => source.confidence != null && source.confidence < .65)) return null;
+  return {
+    pageNumber, sourceLineId: line.id, sectionName: section, itemName,
+    normalizedName: dictionary?.displayName || itemName,
+    resultText: value.resultText, numericValue: value.numericValue, unit,
+    referenceLow: reference?.low ?? null, referenceHigh: reference?.high ?? null,
+    referenceText: reference?.text ?? null, abnormalFlag: value.abnormalFlag,
+    sourceText: line.text, observationKey: `${line.id}:2:${itemName}`,
+    sourceMap,
+  };
+}
+
+function parseLabelledBilateralObservations(
+  ...args: Parameters<typeof parseLocalObservationsUnchecked>
+): LocalObservationFact[] {
+  const [line, pageNumber, section, tableHeader, , disambiguationSection, aliases, unitPattern] = args;
+  if (line.candidateKind !== 'scalar' || tableHeader || line.projectHeaderCells) return [];
+  const cells = line.sourceCells;
+  const labelled = cells.flatMap((cell, index) => {
+    const match = cell.text.trim().match(/^(左|右)(?:侧)?\s*[:：]\s*([-+]?\d+(?:\.\d+)?)$/);
+    return match ? [{index, side: match[1], resultText: match[2]}] : [];
+  });
+  if (labelled.length !== 2 || new Set(labelled.map(value => value.side)).size !== 2) return [];
+  const names = cells.flatMap((cell, index) => {
+    const match = cell.text.trim().match(/^([^()（）]{2,40})[（(]([^()（）]{1,20})[）)]$/);
+    return match ? [{index, name: match[1].trim(), unit: match[2].trim()}] : [];
+  });
+  if (names.length !== 1) return [];
+  const metric = names[0];
+  if (!new RegExp(`^(?:${unitPattern.source})$`, 'iu').test(metric.unit)
+    || isNonResultNoise(metric.name) || metadataCandidatePattern.test(metric.name)
+    || referenceColumnRole(metric.name) !== 'unknown' || isCurrentResultColumn(metric.name)
+    || /^(?:单位|项目|名称|参数)$/.test(metric.name)) return [];
+  const used = [cells[metric.index], ...labelled.map(value => cells[value.index])];
+  if (used.some(cell => cell.confidence == null || cell.confidence < .9 || cell.sourceLineIds.length !== 1 || !boxRect(cell.box))
+    || new Set(used.flatMap(cell => cell.sourceLineIds)).size !== used.length) return [];
+  const rects = used.map(cell => boxRect(cell.box)!);
+  if (rects.slice(1).some(rect => verticalOverlap(rects[0], rect) < .25)
+    || rects.some((rect, index) => rects.slice(index + 1).some(other =>
+      Math.min(rect.right, other.right) > Math.max(rect.left, other.left)))) return [];
+  const dictionary = exactLocalDictionary(metric.name, aliases, disambiguationSection);
+  if (dictionary?.kind === 'categorical') return [];
+  const unit = canonicalMeasurementUnit(metric.unit) || metric.unit;
+  return labelled.map(value => ({
+    pageNumber, sourceLineId: line.id, sectionName: section,
+    itemName: `${metric.name}（${value.side}）`,
+    normalizedName: `${dictionary?.displayName || metric.name}（${value.side}）`,
+    resultText: value.resultText, numericValue: Number(value.resultText), unit,
+    referenceLow: null, referenceHigh: null, referenceText: null, abnormalFlag: null,
+    sourceText: line.text, observationKey: `${line.id}:side:${value.side}`,
+    sourceMap: {
+      item: sourceRefForCells(line, [metric.index], metric.name),
+      result: sourceRefForCells(line, [value.index], value.resultText),
+      unit: sourceRefForCells(line, [metric.index], metric.unit),
+      qualifier: sourceRefForCells(line, [value.index], value.side),
+    },
+  }));
+}
+
 function parseLocalObservations(...args: Parameters<typeof parseLocalObservationsUnchecked>) {
-  const [line] = args;
+  const [line, , , tableHeader, tableHeaderCells] = args;
+  const bilateral = parseLabelledBilateralObservations(...args);
+  if (bilateral.length) {
+    line.localObservationCandidates = bilateral;
+    return bilateral;
+  }
+  const ordinal = parseHeaderlessOrdinalObservation(...args);
+  if (ordinal) {
+    line.localObservationCandidates = [ordinal];
+    return [ordinal];
+  }
+  if (hasDetachedCodeColumnRecovery(line.text, tableHeader?.join(' | '))) line.tableStructureUnsafe = false;
   const glued = recoverGluedNameResult(...args);
   if (glued) {
     line.tableStructureUnsafe = false;
@@ -4934,7 +5227,10 @@ function parseLocalObservations(...args: Parameters<typeof parseLocalObservation
   // Parsing determines field ownership before acceptance. A low row mean must
   // not erase that ownership, and uncertain layout facts never get admitted.
   const inspectionArgs: Parameters<typeof parseLocalObservationsUnchecked> = [...args];
+  const rowHeader = rowTableHeader(line.text, tableHeader, tableHeaderCells);
   inspectionArgs[0] = { ...line, confidence: null, tableStructureUnsafe: false };
+  inspectionArgs[3] = rowHeader.columns;
+  inspectionArgs[4] = rowHeader.cells;
   const facts = parseLocalObservationsUnchecked(...inspectionArgs);
   line.localObservationCandidates = facts;
   const weakFields = new Set<'item' | 'result' | 'unit' | 'qualifier'>();
@@ -4951,7 +5247,12 @@ function parseLocalObservations(...args: Parameters<typeof parseLocalObservation
     line.candidateResolutionReason = 'ambiguous_layout';
     return [];
   }
-  if (line.tableStructureUnsafe) return [];
+  const alignedCells = alignedOcrTableCells(line.text, rowHeader.columns?.join(' | ')) || splitTableCells(line.text);
+  const completeCoordinates = facts.length > 0
+    && hasIndependentMeasurementCells(alignLocalObservationSourceCells(line, alignedCells), rowHeader.columns, rowHeader.cells,
+      line.sourceCells.length === alignedCells.length + 1 && /^\d{1,2}$/.test(line.sourceCells[0]?.text.trim()));
+  if (line.tableStructureUnsafe && facts.length !== repeatedMeasurementHeaderGroups(rowHeader.columns).length
+    && !completeCoordinates) return [];
   return facts.map(fact => fact.sourceMap.reference?.confidence != null && fact.sourceMap.reference.confidence < .65
     ? { ...fact, referenceLow: null, referenceHigh: null } : fact);
 }
@@ -5129,26 +5430,41 @@ function annotatePageLines(
     }
     if (line.boundary === "section") {
       const heading = cleanSectionHeading(line.text);
-      if (heading && reportHeadingPattern.test(heading)) {
-        reportSection = heading;
-        section = null;
+      if (heading && isAdministrativeHeading(heading)) {
+        // 管理标签不改变当前检查分组，也不清空仍在生效的表头。
       } else {
-        section = heading;
+        if (heading && reportHeadingPattern.test(heading)) {
+          reportSection = heading;
+          section = null;
+        } else {
+          section = heading;
+        }
+        narrativeActive = narrativeSectionHeadingPattern.test(line.text);
+        contentRegion = regionRoleForHeading(line.text);
+        tableHeader = null;
+        tableHeaderCells = null;
+        role = "section_heading";
       }
-      narrativeActive = narrativeSectionHeadingPattern.test(line.text);
-      contentRegion = regionRoleForHeading(line.text);
-      tableHeader = null;
-      tableHeaderCells = null;
-      role = "section_heading";
     } else if (line.boundary === "table_header") {
       tableHeader = splitTableCells(line.text).map(normalizeOcrTableHeader);
-      tableHeaderCells = line.sourceCells;
+      const expandedHeaderCells = line.sourceCells.flatMap(cell =>
+        splitTableCells(cell.text).map(text => ({ ...cell, text })),
+      ).map((cell, index) => ({ ...cell, index }));
+      tableHeaderCells = expandedHeaderCells.length === tableHeader.length ? expandedHeaderCells : line.sourceCells;
       tableHeaderSourcePageNumber = pageNumber;
       narrativeActive = false;
       contentRegion = isReferenceGuidanceRow(line.text, unitPattern)
         ? "reference"
         : null;
       role = "table_header";
+    } else if (embeddedPanelHeading(line.text)) {
+      const heading = embeddedPanelHeading(line.text)!;
+      section = heading;
+      narrativeActive = false;
+      contentRegion = regionRoleForHeading(heading);
+      tableHeader = null;
+      tableHeaderCells = null;
+      role = "section_heading";
     } else if (
       reportHeadingPattern.test(
         cleanContextLabel(splitTableCells(line.text)[0] || ""),
@@ -5159,6 +5475,15 @@ function annotatePageLines(
       tableHeader = null;
       tableHeaderCells = null;
       contentRegion = null;
+    } else if (splitTableCells(line.text).some(cell => sectionHeadingPattern.test(cleanContextLabel(cell)))
+      && splitTableCells(line.text).some(isCurrentResultColumn)) {
+      const sectionCell = splitTableCells(line.text).find(cell => sectionHeadingPattern.test(cleanContextLabel(cell)));
+      section = sectionCell ? cleanContextLabel(sectionCell) : section;
+      narrativeActive = false;
+      contentRegion = section ? regionRoleForHeading(section) : null;
+      tableHeader = null;
+      tableHeaderCells = null;
+      role = "section_heading";
     } else if (narrativeInlinePattern.test(line.text)) {
       narrativeActive = true;
       role = "narrative";
@@ -5219,13 +5544,14 @@ function annotatePageLines(
         reportSection,
       ) ||
       isBodyCompositionNonTrendRow(effectiveLine.text, section, reportSection);
-    const filteredTcdGraphicLabel = isTcdGraphicLabelRow(
+    const filteredGraphicLabel = isGraphicLabelRow(
       effectiveLine,
       section,
       reportSection,
+      tableHeader,
     );
     const preservedChartAxis =
-      filteredTcdGraphicLabel ||
+      filteredGraphicLabel ||
       (line.role === "noise" &&
         line.contentRole === "chart_axis" &&
         !line.candidate);
@@ -5287,6 +5613,10 @@ function annotatePageLines(
         contentRegion === "narrative"
       )
         role = "narrative";
+    }
+    if (!effectiveLine.projectHeaderCells && candidate && tableHeader && tableHeaderCells
+      && repeatedMeasurementHeaderGroups(tableHeader).length >= 2) {
+      effectiveLine = { ...effectiveLine, projectHeaderCells: tableHeaderCells };
     }
     const withRole: PlannedOcrLine = {
       ...effectiveLine,
@@ -5884,6 +6214,7 @@ function isCandidateRow(text: string, unitPattern: RegExp) {
           resultCellPattern.test(measurementCells[1]))));
   if (!hasIndicatorName) return false;
   if (/^(?:正常|异常|阴性|阳性|未见|可见)$/.test(firstCell)) return false;
+  if (/^(?:主诉|现病史|既往史|个人史|家族史|过敏史|婚育史|月经史|生育史)$/.test(firstCell)) return false;
   if (text.length > 240 && !/[|｜]/.test(text)) return false;
   if (
     hasEmbeddedBodyCompositionResult(text) &&
@@ -5894,14 +6225,11 @@ function isCandidateRow(text: string, unitPattern: RegExp) {
     return true;
   }
   if (isMorphologyCandidate(text)) return true;
-  if (
-    measurementCells.length >= 2 &&
-    /[\p{L}\u3400-\u9fff]{1,}/u.test(firstCell) &&
-    /^(?:[-+±]+|(?:<|<=|≤|>|>=|≥)?\s*[-+]?\d+(?:\.\d+)?(?:\s|$)|阴性|阳性|弱阳性|正常|异常|未见|可见|(?:AB|A|B|O)型)/.test(
-      measurementCells[1],
+  if (measurementCells.some((cell, resultIndex) =>
+    resultIndex > 0 && resultCellPattern.test(cell) && measurementCells.slice(0, resultIndex).some(nameCell =>
+      /[\p{L}\u3400-\u9fff]/u.test(nameCell) && !/^(?:正常|异常|阴性|阳性|未见|可见)$/.test(nameCell)
     )
-  )
-    return true;
+  )) return true;
   // 单位必须紧跟测量数值；否则单字母单位 s 会误中 C-TIRADS 等报告代码。
   if (
     new RegExp(

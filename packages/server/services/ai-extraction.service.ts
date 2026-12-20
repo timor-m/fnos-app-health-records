@@ -15,6 +15,8 @@ import { createId } from "../utils/identifier";
 import { medicationSourceIdentity, originalMedicationIdentity } from '../utils/medication-source-identity';
 import { cleanIndicatorName } from "../utils/indicator-name";
 import { cleanOcrResult } from "../utils/ocr-result";
+import { canonicalMeasurementUnit } from "./measurement-units.service";
+import { isOcrTableQualitativeResult } from "./ocr-table-structure";
 import { getAiTaskSettings } from "./ai-settings.service";
 import { backfillMemberBloodTypeFromReport } from "./member.service";
 import { aiProviderHasCredentials, resolveAiMaxOutputTokens, resolveAiTemperature } from "./ai-provider";
@@ -60,7 +62,7 @@ import {
 } from "./observation-interpretation.service";
 import { assessObservationReference } from "./observation-reference.service";
 
-export const aiExtractionPromptVersion = "health-record-routed-v16-original-narratives";
+export const aiExtractionPromptVersion = "health-record-routed-v21-source-section-context";
 const maxInputCharacters = 80_000;
 const reportTypeAliases: Record<string, string> = {
   physical_exam: "checkup",
@@ -159,6 +161,8 @@ export type AiTableEvidence = {
 };
 
 export type AiEvidence = {
+  /** Planned-line identity used for source context and re-checked against current OCR. */
+  sourceLineId?: string;
   examinationSourceKey?: string;
   pageId?: string;
   pageNumber: number;
@@ -572,7 +576,9 @@ function evidenceValue(value: unknown): AiEvidence[] {
     const table = rawTable && typeof rawTable.headerText === "string" && Array.isArray(rawTable.headerSourceLineIds) && Array.isArray(rawTable.rowSourceLineIds)
       ? { headerText: rawTable.headerText.slice(0, 1000), headerSourcePageNumber: numberValue(rawTable.headerSourcePageNumber), headerSourceLineIds: rawTable.headerSourceLineIds.filter((id): id is string => typeof id === "string").slice(0, 50), rowSourceLineIds: rawTable.rowSourceLineIds.filter((id): id is string => typeof id === "string").slice(0, 50), resultColumn: rawColumn && Number.isSafeInteger(rawColumn.index) ? { index: Number(rawColumn.index), headerText: textValue(rawColumn.headerText, 200), selectionBasis: rawColumn.selectionBasis === "local_source_map" ? "local_source_map" as const : "explicit_current_result_header" as const } : null }
       : null;
-    return [{ pageNumber, quote, ...(source || {}), ...(source && raw.imageOnly === true ? {imageOnly: true} : {}),
+    const sourceLineId = typeof raw.sourceLineId === 'string' && raw.sourceLineId.length <= 160
+      ? { sourceLineId: raw.sourceLineId } : {};
+    return [{ pageNumber, quote, ...(source || {}), ...sourceLineId, ...(source && raw.imageOnly === true ? {imageOnly: true} : {}),
       ...(source && visionRegion && raw.nameCorrected === true ? {nameCorrected: true} : {}),
       ...(visionRegion ? {visionRegion} : {}), ...(coordinateVerified || {}), ...(table ? { table } : {}) }];
   });
@@ -1519,7 +1525,7 @@ summary 只能提取原报告明确存在的总结，不得为当前输入另写
 }
 
 function observationContract() {
-  return `只输出 observations。每项必填 n（原项目名）、r（原结果文本）、p、q；可选 s（最近章节）、c、v、u、lo、hi、ref、f、m、examination（仅含 timeText，逐字引用该结果对应的日期列表头或阶段标签）。f 只能是 high、low、abnormal、normal。禁止输出 normalizedName。
+  return `只输出 observations。每项必填 n（原项目名）、r（原结果文本）、p、q；可选 s（最近章节）、c、v、u、lo、hi、ref、f、m、examination（仅含 timeText，逐字引用该结果对应的日期列表头或阶段标签）。r 必须来自该项目的结果单元格；英文缩写、项目代码、提示列占位符、参考范围和医师建议不得作为结果，提示列与结果列不得拼接。s 不得跨过明确的科室或专项标题。f 只能是 high、low、abnormal、normal。禁止输出 normalizedName。
 严格按表头解释本次结果、单位、参考值和历史结果。本次结果为“-”“±”或阴阳性时必须原样保留，不得把参考值或历史值作为本次结果。历史章节和历史列中的真实测量也须逐次输出；每次结果独立记录 examination.timeText（对应日期列或“入院时/出院时”原文）及 evidence。不能套用报告日期，无法确定时间仍保留结果待确认。
 项目名只能来自“项目/名称”列或当前行开头；本次结果列中的文字（包括“右侧外耳道耵聍堵塞”这类异常发现描述）就是结果文本，不得把结果文本提升为项目名后再从其他列另找结果。
 只提取单值定量或定性指标。囊肿、结节、斑块、息肉、结石、占位、积液、器官形态、回声、密度、边界、血流及影像分级不得进入 observations。
@@ -2601,7 +2607,7 @@ function normalizedReportDate(value: string) {
   const date = `${dateMatch[1]}-${dateMatch[2].padStart(2, "0")}-${dateMatch[3].padStart(2, "0")}`;
   const timeMatch = value
     .slice((dateMatch.index || 0) + dateMatch[0].length)
-    .match(/(\d{1,2})\s*[:：]\s*(\d{2})(?:\s*[:：]\s*(\d{2}))?/);
+    .match(/^\s*(\d{1,2})\s*[:：]\s*(\d{2})(?:\s*[:：]\s*(\d{2}))?/);
   if (!timeMatch) return date;
   return `${date} ${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}:${timeMatch[3] || "00"}`;
 }
@@ -2616,13 +2622,32 @@ function deterministicReportDates(reportId: string) {
     if ((error as { code?: string })?.code !== "EMPTY_REPORT_PAGES")
       throw error;
   }
+  const rawPages = getDatabase().prepare(`SELECT p.id,
+    (SELECT o.lines_json FROM ocr_results o JOIN processing_jobs j ON j.id=o.job_id AND j.status='completed'
+      WHERE o.page_id=p.id ORDER BY o.created_at DESC,o.id DESC LIMIT 1) AS linesJson
+    FROM report_pages p WHERE p.report_id=? ORDER BY p.page_number`).all(reportId) as Array<{linesJson:string|null}>;
+  for (const page of rawPages) {
+    try {
+      const lines=JSON.parse(page.linesJson || 'null');
+      if (Array.isArray(lines)) text += "\n" + lines.map(line=>String(line?.text || '')).join("\n");
+    } catch { /* Invalid OCR is excluded from deterministic date recovery. */ }
+  }
   const find = (labels: string[]) => {
     for (const label of labels) {
       const match = text.match(
-        new RegExp(`${label}\\s*[:：]?\\s*([^\\n]{6,32})`, "i"),
+        new RegExp(`${label}\\s*[:：]?\\s*([\\s\\S]{6,80})`, "i"),
       );
       const value = match ? normalizedReportDate(match[1]) : null;
       if (value) return value;
+    }
+    return null;
+  };
+  const findUnique = (labels: string[]) => {
+    for (const label of labels) {
+      const matches = [...text.matchAll(new RegExp(`${label}\\s*[:：]?`, "gi"))];
+      const values = [...new Set(matches.map(match => normalizedReportDate(text.slice(match.index, match.index + 80))).filter((value): value is string => Boolean(value)))];
+      if (values.length === 1) return values[0];
+      if (values.length > 1) return null;
     }
     return null;
   };
@@ -2635,6 +2660,9 @@ function deterministicReportDates(reportId: string) {
       "审核日期",
     ]),
     examinedAt: find(["体检日期", "检查日期", "检查时间"]),
+    orderedAt: findUnique(["申请时间", "申请日期", "开单时间"]),
+    sampledAt: findUnique(["采样时间", "采样日期", "采血时间", "标本采集时间"]),
+    receivedAt: findUnique(["接收时间", "接收日期", "签收时间"]),
   };
 }
 
@@ -2642,9 +2670,9 @@ function reportObservationSourcePriority(item: AiObservation) {
   const text = [item.sectionName, ...item.evidence.map((entry) => entry.quote)]
     .filter(Boolean)
     .join(" ");
-  if (/(健康建议|生活建议|复查建议|医生建议)/.test(text)) return 0;
+  if (/(健康建议|生活建议|复查建议|医生建议|医师建议|建议|随诊|复查)/.test(text)) return 0;
   if (/(总检|汇总|综述|小结|异常指标汇总|体检结论)/.test(text)) return 1;
-  if (/(检验|血常规|尿常规|生化|肝功能|肾功能|血脂|血糖|专项|明细)/.test(text))
+  if (/(检验|血常规|尿常规|生化|肝功能|肾功能|肝功|肾功|血脂|血糖|专项|明细)/.test(text))
     return 3;
   return 2;
 }
@@ -2668,7 +2696,7 @@ function mergeReportObservationPair(left: AiObservation, right: AiObservation) {
       ? fallback[key]
       : value;
   };
-  const evidence = uniqueObservationEvidence([...left.evidence, ...right.evidence]);
+  const evidence = uniqueObservationEvidence([...primary.evidence, ...fallback.evidence]);
   return {
     ...primary,
     sectionName: fill("sectionName"),
@@ -2727,6 +2755,44 @@ function strictNumericObservationResult(value: string) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function repairObservationTableResult(observation: AiObservation): AiObservation {
+  const rawResult = observation.resultText.normalize("NFKC").trim();
+  const rows = observation.evidence.map(entry =>
+    entry.quote.split(/\s*[|｜]\s*/).map(cell => cell.trim())
+  ).filter(cells => cells.length > 1);
+  if (/^[A-Za-z][A-Za-z0-9.+%#-]{0,19}$/.test(rawResult) && observation.unit) {
+    const unit = compactObservationIdentity(observation.unit);
+    const repairs = rows.flatMap(cells => {
+      const codeIndex = cells.indexOf(rawResult);
+      if (codeIndex < 1 || strictNumericObservationResult(cells[codeIndex + 1] || "") === null) return [];
+      const resultText = cells[codeIndex + 1];
+      const numericValue = strictNumericObservationResult(resultText)!;
+      if (!cells.slice(codeIndex + 2).some(cell => compactObservationIdentity(cell) === unit)) return [];
+      return [{ resultText, numericValue }];
+    });
+    const distinct = [...new Map(repairs.map(item => [item.resultText, item])).values()];
+    if (distinct.length === 1) return {
+      ...observation,
+      itemCode: observation.itemCode || rawResult,
+      resultText: distinct[0].resultText,
+      numericValue: distinct[0].numericValue,
+    };
+  }
+  const flagged = rawResult.match(/^((?:<=|>=|<|>|≤|≥)?\s*[-+]?\d+(?:\.\d+)?)\s+[-—–]$/);
+  if (flagged) {
+    const resultText = flagged[1];
+    const verified = rows.some(cells =>
+      cells.some(cell => cell === resultText) && cells.some(cell => /^[-—–]$/.test(cell))
+    );
+    if (verified) return {
+      ...observation,
+      resultText,
+      numericValue: strictNumericObservationResult(resultText),
+    };
+  }
+  return observation;
+}
+
 function uniqueObservationEvidence(evidence: AiEvidence[]) {
   const unique = new Map<string, AiEvidence>();
   for (const entry of evidence) {
@@ -2756,6 +2822,8 @@ function uniqueObservationEvidence(evidence: AiEvidence[]) {
  */
 export function sanitizeReportObservations(observations: AiObservation[]) {
   const sanitized = observations.flatMap((observation) => {
+    observation = repairObservationTableResult(observation);
+    if (/^(?:【\s*建议\s*】|建议(?:您|复查|结合|到|定期|医院|进一步))/.test(observation.resultText.normalize("NFKC").trim())) return [];
     const cleanedName = cleanIndicatorName(observation.itemName, {
       tableOrdinal: observation.evidence.some(entry => Boolean(entry.table)),
     });
@@ -2799,7 +2867,7 @@ export function sanitizeReportObservations(observations: AiObservation[]) {
       return [];
 
     const rawUnit = observation.unit?.normalize("NFKC").trim() || null;
-    const unit = rawUnit;
+    const unit = rawUnit ? canonicalMeasurementUnit(rawUnit) || rawUnit : null;
     const placeholderResult = /^(?:[-—–\/\\]|无|未填写)$/i.test(
       observation.resultText.trim(),
     );
@@ -2871,6 +2939,8 @@ function persistedEvidenceRect(value: unknown) {
   return {
     left: Math.min(...points.map((point) => point.x)),
     right: Math.max(...points.map((point) => point.x)),
+    top: Math.min(...points.map((point) => point.y)),
+    bottom: Math.max(...points.map((point) => point.y)),
   };
 }
 
@@ -2893,29 +2963,36 @@ function persistedCoordinateEvidenceMatches(
     const text = compactPersistedEvidence(cell.text);
     return text === compactNamePart && names.some((name) => text.includes(name));
   });
-  const valueCells = line.sourceCells.filter((cell) =>
-    compactPersistedEvidence(cell.text) === compactValuePart,
-  );
-  if (nameCells.length !== 1 || valueCells.length !== 1 || nameCells[0] === valueCells[0]) return false;
+  if (nameCells.length !== 1) return false;
   const target = observation.numericValue ?? strictNumericObservationResult(observation.resultText);
-  const numbers = valueCells[0].text.match(/[-+]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) || [];
-  if (target === null || numbers.length !== 1 || !sameObservationNumber(Number(numbers[0]), target)) return false;
+  const qualitative = target === null && isOcrTableQualitativeResult(observation.resultText);
+  if (target === null && !qualitative) return false;
   const nameRect = persistedEvidenceRect(nameCells[0].box);
-  const valueRect = persistedEvidenceRect(valueCells[0].box);
-  if (!nameRect || !valueRect || valueRect.left < nameRect.right) return false;
-  const firstNumericRight = line.sourceCells
+  if (!nameRect) return false;
+  const firstResultRight = line.sourceCells
     .flatMap((cell) => {
       const rect = persistedEvidenceRect(cell.box);
       const cellNumbers = cell.text.match(/[-+]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) || [];
-      return rect && cellNumbers.length && rect.left >= nameRect.right
+      return rect && rect.left >= nameRect.right && (cellNumbers.length || isOcrTableQualitativeResult(cell.text))
         ? [{ cell, rect }]
         : [];
     })
     .sort((left, right) => left.rect.left - right.rect.left)[0];
-  if (firstNumericRight?.cell !== valueCells[0]) return false;
-  const expectedComparator = observation.resultText.match(/[<>≤≥]/)?.[0] || null;
-  const actualComparator = valueCells[0].text.match(/[<>≤≥]/)?.[0] || null;
-  return !expectedComparator || expectedComparator === actualComparator;
+  if (!firstResultRight || compactPersistedEvidence(firstResultRight.cell.text) !== compactValuePart) return false;
+  const valueRect = firstResultRight.rect;
+  const vertical = (Math.min(valueRect.bottom, nameRect.bottom) - Math.max(valueRect.top, nameRect.top))
+    / Math.max(1, Math.min(valueRect.bottom - valueRect.top, nameRect.bottom - nameRect.top));
+  if (vertical < 0.2) return false;
+  if (target !== null) {
+    const numbers = firstResultRight.cell.text.match(/[-+]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) || [];
+    if (numbers.length !== 1 || !sameObservationNumber(Number(numbers[0]), target)) return false;
+    const expectedComparator = observation.resultText.match(/[<>≤≥]/)?.[0] || null;
+    const actualComparator = firstResultRight.cell.text.match(/[<>≤≥]/)?.[0] || null;
+    if (expectedComparator && expectedComparator !== actualComparator) return false;
+  } else if (compactPersistedEvidence(firstResultRight.cell.text) !== compactPersistedEvidence(observation.resultText)) {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -2972,8 +3049,24 @@ function validatePersistedObservationEvidence(
   return observations.map((observation) => {
     const verified = dxaFacts.find(fact=>fact.itemName===observation.itemName && fact.examinationModality===observation.examinationModality && fact.method===observation.method && fact.measurementSite===observation.measurementSite && fact.measurementLaterality===observation.measurementLaterality && fact.numericValue===observation.numericValue && fact.unit===observation.unit && fact.examination?.examinedAt===observation.examination?.examinedAt && fact.evidence[0]?.pageNumber===observation.evidence[0]?.pageNumber);
     if(verified)return {...observation,evidence:verified.evidence};
+    const sourceLine = observation.evidence[0]?.sourceLineId
+      ? (plannedPages.get(observation.evidence[0].pageNumber) || []).find(line => line.id === observation.evidence[0].sourceLineId)
+      : null;
+    const quoteParts = observation.evidence[0]?.coordinateVerified
+      ? observation.evidence[0].quote.split(/\s+\|\s+/).map(compactPersistedEvidence).filter(Boolean)
+      : [];
+    const quoteLines = quoteParts.length === 2
+      ? (plannedPages.get(observation.evidence[0].pageNumber) || []).filter(line => {
+          const cells = new Set(line.sourceCells.map(cell => compactPersistedEvidence(cell.text)));
+          return cells.has(quoteParts[0]) && cells.has(quoteParts[1]);
+        })
+      : [];
+    const quoteLine = quoteLines.length === 1 ? quoteLines[0] : null;
+    const sourceSection = sourceLine?.sectionName || sourceLine?.reportSectionName
+      || quoteLine?.sectionName || quoteLine?.reportSectionName;
     return ({
     ...observation,
+    ...(sourceSection ? { sectionName: sourceSection } : {}),
     evidence: uniqueObservationEvidence(
       observation.evidence.flatMap((evidence): AiEvidence[] => {
         if (evidence.source === 'vision' && evidence.imageOnly && pages.has(evidence.pageNumber)) {
@@ -3380,6 +3473,15 @@ export function deduplicateReportObservations(
     | undefined;
   if (!report) return observations;
 
+  const duplicatePageGroups = new Map<string, number>();
+  const duplicatePageByNumber = new Map<number, string>();
+  for (const page of examinationPages) {
+    const text = page.lines.map(line => line.text.normalize("NFKC").trim()).filter(Boolean).join("\n");
+    if (!text) continue;
+    if (!duplicatePageGroups.has(text)) duplicatePageGroups.set(text, page.pageNumber);
+    duplicatePageByNumber.set(page.pageNumber, `duplicate-page:${duplicatePageGroups.get(text)}`);
+  }
+
   const merged: AiObservation[] = [];
   const identities: Array<{
     names: Set<string>;
@@ -3395,6 +3497,11 @@ export function deduplicateReportObservations(
     measuredAt: string | null;
     specimen: string | null;
     method: string;
+    certain: boolean;
+    wholeReportDate: boolean;
+    sampledAt: string | null;
+    examinedAt: string | null;
+    issuedAt: string | null;
   }> = [];
   for (const [index, observation] of observations.entries()) {
     const normalized = normalizeObservation({
@@ -3429,6 +3536,7 @@ export function deduplicateReportObservations(
     );
     const nameParts = semanticObservationNameParts(observation);
     const ambiguousTime = inferredExamination?.risks.some((risk) => /_ambiguous$/.test(risk)) ?? false;
+    const evidencePageNumber = observation.evidence[0]?.pageNumber ?? null;
     const identity = {
       names: nameParts.names,
       serialStems: nameParts.serialStems,
@@ -3458,11 +3566,16 @@ export function deduplicateReportObservations(
               inferredExamination.specimen,
               inferredExamination.method,
             ])
-          : inferredExamination.sourceKey
+          : (evidencePageNumber !== null && duplicatePageByNumber.get(evidencePageNumber)) || inferredExamination.sourceKey
         : null,
-      pageNumber: observation.evidence[0]?.pageNumber ?? null,
+      pageNumber: evidencePageNumber,
       hasInferredTime,
       unverified: Boolean(inferredExamination?.risks.includes("source_unverified") && !ambiguousTime && !hasInferredTime),
+      certain: inferredExamination?.certain ?? false,
+      wholeReportDate: inferredExamination?.wholeReportDate ?? false,
+      sampledAt: inferredExamination?.sampledAt ?? null,
+      examinedAt: inferredExamination?.examinedAt ?? null,
+      issuedAt: inferredExamination?.issuedAt ?? null,
     };
     const existingIndex = identities.findIndex(
       (candidate) =>
@@ -3518,7 +3631,37 @@ export function deduplicateReportObservations(
       method: identities[existingIndex].method || identity.method,
     };
   }
-  return merged;
+  const removed = new Set<number>();
+  for (const [summaryIndex, summaryIdentity] of identities.entries()) {
+    if (removed.has(summaryIndex) || reportObservationSourcePriority(merged[summaryIndex]) > 1) continue;
+    const detailed = identities.flatMap((detailIdentity, detailIndex) => {
+      if (detailIndex === summaryIndex || removed.has(detailIndex) || !detailIdentity.certain
+        || reportObservationSourcePriority(merged[detailIndex]) < 3) return [];
+      if (!observationIdentityNamesMatch(summaryIdentity.names, detailIdentity.names,
+        summaryIdentity.canonicalKey, detailIdentity.canonicalKey,
+        summaryIdentity.serialStems, detailIdentity.serialStems)
+        || summaryIdentity.result !== detailIdentity.result
+        || (summaryIdentity.unit && detailIdentity.unit && summaryIdentity.unit !== detailIdentity.unit)
+        || summaryIdentity.temporalKind !== detailIdentity.temporalKind
+        || (summaryIdentity.measuredAt && detailIdentity.measuredAt && summaryIdentity.measuredAt !== detailIdentity.measuredAt)
+        || (summaryIdentity.specimen && detailIdentity.specimen && summaryIdentity.specimen !== detailIdentity.specimen)
+        || (summaryIdentity.method && detailIdentity.method && summaryIdentity.method !== detailIdentity.method)) return [];
+      return [detailIndex];
+    });
+    if (detailed.length !== 1) continue;
+    const detailIndex = detailed[0];
+    const detailIdentity = identities[detailIndex];
+    const pendingWithoutTime = !summaryIdentity.certain && !summaryIdentity.hasInferredTime;
+    const reportDateCompatible = summaryIdentity.wholeReportDate && !detailIdentity.wholeReportDate
+      && (["sampledAt", "examinedAt", "issuedAt"] as const).every(key => {
+        const summary = summaryIdentity[key], detail = detailIdentity[key];
+        return !summary || !detail || summary.slice(0, 10) === detail.slice(0, 10);
+      });
+    if (!pendingWithoutTime && !reportDateCompatible) continue;
+    merged[detailIndex] = mergeReportObservationPair(merged[summaryIndex], merged[detailIndex]);
+    removed.add(summaryIndex);
+  }
+  return merged.filter((_, index) => !removed.has(index));
 }
 
 /** Drop an already stored same-page copy whose examination time never resolved. */
@@ -3837,6 +3980,7 @@ export function persistAiExtraction(
   }
   if (!fields.observations.length && result.recovery?.completed && result.recovery.measurementCandidates > 0 && !hadPreviousObservations
     && ![fields.morphologyFindings,fields.diagnoses,fields.medications,fields.procedures,fields.vaccinations,fields.billingItems,fields.reportSections].some(items=>items.length)
+    && !originalNarrativeFields.some(field=>fields[field])
     && !fields.billingSummary) {
     throw Object.assign(new Error('自动补救后仍未取得可核实结果，请核对原件清晰度或配置可用的视觉增强'), {code:'AI_NO_VERIFIED_OBSERVATIONS'});
   }
@@ -3937,9 +4081,9 @@ export function persistAiExtraction(
     "examined_at",
     deterministicDates.examinedAt || fields.examinedAt,
   );
-  set("orderedAt", "ordered_at", fields.orderedAt);
-  set("sampledAt", "sampled_at", fields.sampledAt);
-  set("receivedAt", "received_at", fields.receivedAt);
+  set("orderedAt", "ordered_at", deterministicDates.orderedAt || fields.orderedAt);
+  set("sampledAt", "sampled_at", deterministicDates.sampledAt || fields.sampledAt);
+  set("receivedAt", "received_at", deterministicDates.receivedAt || fields.receivedAt);
   set("reviewedAt", "reviewed_at", fields.reviewedAt);
   set("admittedAt", "admitted_at", fields.admittedAt);
   set("dischargedAt", "discharged_at", fields.dischargedAt);

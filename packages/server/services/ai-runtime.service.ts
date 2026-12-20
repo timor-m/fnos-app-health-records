@@ -84,12 +84,38 @@ async function upstreamError(response: Response) {
   return detail.slice(0, 600);
 }
 
+export const aiUpstreamFailureKinds = [
+  "timeout", "context_limit", "output_limit", "rate_limit",
+  "authentication", "service_error", "request_error",
+] as const;
+
+function aiUpstreamError(status: number, detail: string, config: AiRuntimeConfig, elapsedMs: number) {
+  let kind: typeof aiUpstreamFailureKinds[number];
+  if (status === 401 || status === 403) kind = "authentication";
+  else if (status === 429) kind = "rate_limit";
+  else if (status === 504 || /(?:gateway|upstream|request|read|response|connect)(?:[\s_-]+\w+){0,3}[\s_-]+(?:timed?[\s_-]*out|timeout)|deadline exceeded|上游.{0,8}超时/i.test(detail)) kind = "timeout";
+  else if (status === 413 || /context[_ ]length[_ ]exceeded|maximum context length|context (?:window|length).{0,40}(?:exceed|limit)|上下文.{0,8}(?:超出|超过)/i.test(detail)) kind = "context_limit";
+  else if (/whole output spent on reasoning|(?:max_tokens|max_completion_tokens).{0,100}(?:at most|must be less|exceed|too (?:large|high))|(?:maximum|max) output tokens.{0,60}(?:exceed|limit)/i.test(detail)) kind = "output_limit";
+  else kind = status >= 500 ? "service_error" : "request_error";
+  const message = kind === "timeout" ? "AI 上游服务响应超时，请检查上游网关或服务状态"
+    : kind === "context_limit" ? "AI 上游拒绝了超出上下文长度限制的请求"
+    : kind === "output_limit" ? "AI 上游拒绝了超出输出长度限制的请求"
+    : kind === "rate_limit" ? "AI 服务请求受限，请检查调用频率、额度或余额"
+    : "AI 服务请求失败，请检查配置和服务状态";
+  return Object.assign(new Error(message), {
+    code: `AI_HTTP_${status}`, upstreamStatus: status, upstreamDetail: detail,
+    upstreamFailureKind: kind, provider: config.provider, model: config.model, elapsedMs,
+  });
+}
+
 export function buildAiChatCompletionRequestBody(config: AiRuntimeConfig, request: AiRuntimeRequest) {
   const isMiniMax = config.providerKey === "minimax" || config.provider === "minimax";
   /* DeepSeek v4 默认开启思考模式（effort=high），思维链与回答共享输出预算：
      结构化提取属于誊写型任务，思考开销大且会把 max_tokens 耗尽导致 JSON 截断，
      因此显式关闭；旧模型不认识该参数时由 400 降级逻辑兜底。 */
-  const isDeepSeek = config.providerKey === "deepseek";
+  const isDeepSeek = config.providerKey === "deepseek" ||
+    ((config.providerKey === "custom" || config.provider === "custom") && request.responseFormat === "json_object" &&
+      /(?:^|[/:])deepseek-v4(?:[.-]|$)/i.test(config.model));
   return {
     model: config.model,
     temperature: request.temperature ?? 0,
@@ -137,14 +163,7 @@ export async function executeAiChatCompletion(
       requestBody = fallbackBody;
       response = await send(requestBody);
     } else {
-      throw Object.assign(new Error("AI 服务请求失败，请检查配置和服务状态"), {
-        code: `AI_HTTP_${response.status}`,
-        upstreamStatus: response.status,
-        upstreamDetail: detail,
-        provider: config.provider,
-        model: config.model,
-        elapsedMs: Date.now() - started
-      });
+      throw aiUpstreamError(response.status, detail, config, Date.now() - started);
     }
   }
 
@@ -154,27 +173,13 @@ export async function executeAiChatCompletion(
       const { response_format: _unsupported, ...fallbackBody } = requestBody;
       response = await send(fallbackBody);
     } else {
-      throw Object.assign(new Error("AI 服务请求失败，请检查配置和服务状态"), {
-        code: `AI_HTTP_${response.status}`,
-        upstreamStatus: response.status,
-        upstreamDetail: detail,
-        provider: config.provider,
-        model: config.model,
-        elapsedMs: Date.now() - started
-      });
+      throw aiUpstreamError(response.status, detail, config, Date.now() - started);
     }
   }
 
   if (!response.ok) {
     const detail = await upstreamError(response);
-    throw Object.assign(new Error(response.status === 429 ? "AI 服务请求受限，请检查调用频率、额度或余额" : "AI 服务请求失败，请检查配置和服务状态"), {
-      code: `AI_HTTP_${response.status}`,
-      upstreamStatus: response.status,
-      upstreamDetail: detail,
-      provider: config.provider,
-      model: config.model,
-      elapsedMs: Date.now() - started
-    });
+    throw aiUpstreamError(response.status, detail, config, Date.now() - started);
   }
 
   const payload = await response.json() as {

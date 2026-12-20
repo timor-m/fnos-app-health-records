@@ -55,9 +55,10 @@ function explicitMarkerToken(value: string) {
 }
 
 function qualitativeResultFlag(value: string) {
-  const clean = value.replace(/[。.;；：:]/g, "").trim();
-  if (/^(?:阳性|弱阳性|可疑阳性|异常|可见|\+{1,4})$/i.test(clean)) return "abnormal" as const;
-  if (/^(?:阴性|正常|未检出|未见异常)$/i.test(clean)) return "normal" as const;
+  const clean = value.normalize("NFKC").replace(/[。.;；：:]/g, "").trim();
+  const qualified = clean.match(/^(阳性|弱阳性|可疑阳性|阴性|正常|未检出|未见异常)(?:[（(][+-]{1,4}[）)])?(?:[,，]?\s*(?:脚注|互认)?\s*\*+)?$/i);
+  if (qualified) return /^(?:阴性|正常|未检出|未见异常)$/i.test(qualified[1]) ? "normal" as const : "abnormal" as const;
+  if (/^(?:异常|可见|\+{1,4})$/i.test(clean)) return "abnormal" as const;
   return null;
 }
 

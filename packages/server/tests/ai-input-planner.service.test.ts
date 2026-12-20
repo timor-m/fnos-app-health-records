@@ -17,6 +17,7 @@ import {
   splitAiExtractionUnit,
 } from "../services/ai-input-planner.service.ts";
 import { buildAiExtractionInput } from "../services/ai-extraction.service.ts";
+import { wrappedTableNameGroups } from "../utils/wrapped-table-name.ts";
 import { installRemoteDictionarySnapshotForTests } from "../services/indicator-dictionary.service.ts";
 import { medicationLayouts, nonMedicationLayouts } from "./fixtures/medication-layouts.ts";
 
@@ -172,6 +173,132 @@ test("table structure restores cells that OCR never emitted without fabricating 
   assert.equal(unsafeLine?.tableStructureUnsafe, false);
   assert.equal(unsafeLine?.localObservation?.numericValue, 1.015);
   assert.equal(unsafeLine?.localObservation?.unit, null);
+});
+
+test("keeps parenthesized result units as candidates and only extracts complete aligned pairs", () => {
+  const raw = [
+    ["合成计数项", "149(个)"],
+    ["合成温度项", "37(℃)"],
+    ["合成未完成项", "21.85(微"],
+    ["建议复查", "1(次)"],
+  ].flatMap(([text, result], row) => [
+    { id: `name-${row}`, text, confidence: .99, box: [0, row * 40, 170, row * 40 + 20] },
+    { id: `result-${row}`, text: result, confidence: .99, box: [220, row * 40, 360, row * 40 + 20] },
+  ]);
+  const [page] = rebuildOcrPages([{ pageId: "parenthesized-results", pageNumber: 1, linesJson: JSON.stringify(raw) }]);
+  for (const [index, unit] of ["个", "°C"].entries()) {
+    const line = page.lines.find(line => line.sourceLineIds.includes(`result-${index}`));
+    assert.equal(line?.candidateKind, "scalar");
+    assert.equal(line?.localObservation?.numericValue, index === 0 ? 149 : 37);
+    assert.equal(line?.localObservation?.unit, unit);
+    assert.deepEqual(line?.localObservation?.sourceMap.unit?.sourceLineIds, [`result-${index}`]);
+  }
+  const incomplete = page.lines.find(line => line.sourceLineIds.includes("result-2"));
+  assert.equal(incomplete?.candidateKind, "scalar");
+  assert.equal(incomplete?.localObservations.length, 0);
+  const advice = page.lines.find(line => line.sourceLineIds.includes("result-3"));
+  assert.equal(advice?.candidate, false);
+});
+
+test("detects result cells after serial code and name cells without accepting numeric-only rows", () => {
+  const rows = [
+    ["10 SYN", "合成检验项", "12.3", "0-20", "%"],
+    ["SYN", "合成定性项", "阴性"],
+    ["身高", "174", "(cm)", "体重", "77.1", "(kg)"],
+    ["10", "20"],
+    ["主诉", "无特殊"],
+    ["个人史", "无特殊"],
+  ];
+  const raw = rows.flatMap((cells, row) => cells.map((text, column) => ({
+    id: `generic-${row}-${column}`, text, confidence: .99,
+    box: [column * 100, row * 40, column * 100 + 85, row * 40 + 20],
+  })));
+  const [page] = rebuildOcrPages([{ pageId: "generic-result-cells", pageNumber: 1, linesJson: JSON.stringify(raw) }]);
+  for (const row of [0, 1, 2]) {
+    assert.equal(page.lines.find(line => line.sourceLineIds.includes(`generic-${row}-0`))?.candidateKind, "scalar");
+  }
+  for (const row of [3, 4, 5]) {
+    assert.equal(page.lines.find(line => line.sourceLineIds.includes(`generic-${row}-0`))?.candidate, false);
+  }
+});
+
+test("joins vertically offset name and result cells only with clear left-right semantics", () => {
+  const raw = [
+    { id: "offset-name", text: "血红蛋白", confidence: .99, box: [0, 0, 180, 40] },
+    { id: "offset-result", text: "125g/L", confidence: .99, box: [400, 26, 550, 66] },
+    { id: "unrelated-name", text: "合成项目", confidence: .99, box: [0, 100, 180, 140] },
+    { id: "unrelated-result", text: "12.3", confidence: .99, box: [400, 170, 550, 210] },
+    { id: "offset-advice", text: "建议复查", confidence: .99, box: [0, 250, 180, 290] },
+    { id: "offset-advice-result", text: "1", confidence: .99, box: [400, 276, 550, 316] },
+  ];
+  const [page] = rebuildOcrPages([{ pageId: "offset-name-results", pageNumber: 1, linesJson: JSON.stringify(raw) }]);
+  const recovered = page.lines.find(line => line.sourceLineIds.includes("offset-name"));
+  assert.deepEqual(recovered?.sourceLineIds, ["offset-name", "offset-result"]);
+  assert.equal(recovered?.candidateKind, "scalar");
+  assert.equal(recovered?.localObservation?.numericValue, 125);
+  assert.equal(recovered?.localObservation?.unit, "g/L");
+  assert.equal(page.lines.find(line => line.sourceLineIds.includes("unrelated-name"))?.sourceLineIds.length, 1);
+  assert.equal(page.lines.find(line => line.sourceLineIds.includes("offset-advice"))?.candidate, false);
+});
+
+test("recognizes the bare Chinese reference header and retains its cell evidence", () => {
+  const raw = [
+    ["项目", "结果", "参考"],
+    ["直接胆红素", "0.5μmol/L↓", "1.7-6.8"],
+  ].flatMap((cells, row) => cells.map((text, column) => ({
+    id: `reference-${row}-${column}`, text, confidence: .99,
+    box: [column * 180, row * 40, column * 180 + 150, row * 40 + 20],
+  })));
+  const [page] = rebuildOcrPages([{ pageId: "bare-reference-header", pageNumber: 1, linesJson: JSON.stringify(raw) }]);
+  const line = page.lines.find(line => line.sourceLineIds.includes("reference-1-0"));
+  assert.equal(line?.tableHeaderText, "项目 | 结果 | 参考范围");
+  const fact = line?.localObservation || line?.localObservationCandidates?.[0];
+  assert.equal(fact?.referenceText, "1.7-6.8");
+  assert.deepEqual(fact?.sourceMap.reference?.sourceLineIds, ["reference-1-2"]);
+});
+
+test("recovers an explicit unit cell between the result and reference columns", () => {
+  const raw = [
+    { id: "unit-header-name", text: "项目", confidence: .99, box: [0, 0, 150, 20] },
+    { id: "unit-header-result", text: "结果", confidence: .99, box: [200, 0, 350, 20] },
+    { id: "unit-header-reference", text: "参考", confidence: .99, box: [600, 0, 750, 20] },
+    { id: "unit-name", text: "总胆固醇", confidence: .99, box: [0, 40, 150, 60] },
+    { id: "unit-result", text: "4.52", confidence: .99, box: [200, 40, 350, 60] },
+    { id: "unit-value", text: "mmol/L", confidence: .99, box: [400, 40, 550, 60] },
+    { id: "unit-reference", text: "2.9-5.68", confidence: .99, box: [600, 40, 750, 60] },
+  ].map(line => ({ ...line, tableCell: {
+    table: "table_0", row: line.id.includes("header") ? 0 : 1, column: line.box[0] / 200, columns: 4,
+  } }));
+  const [page] = rebuildOcrPages([{ pageId: "unit-between-columns", pageNumber: 1, linesJson: JSON.stringify(raw) }]);
+  const line = page.lines.find(line => line.sourceLineIds.includes("unit-name"));
+  const fact = line?.localObservation || line?.localObservationCandidates?.[0];
+  assert.equal(fact?.unit, "mmol/L");
+  assert.equal(fact?.referenceText, "2.9-5.68");
+  assert.deepEqual(fact?.sourceMap.unit?.sourceLineIds, ["unit-value"]);
+});
+
+test("joins an aligned wrapped name with a unique arrow-marked result", () => {
+  const raw = [
+    { id: "wrapped-name-first", text: "中性粒细胞数", confidence: .99, box: [0, 0, 160, 40] },
+    { id: "wrapped-name-second", text: "目(Neu#)", confidence: .99, box: [0, 47, 100, 87] },
+    { id: "wrapped-name-result", text: "1.78 ↓", confidence: .99, box: [400, 10, 550, 60] },
+  ];
+  const [page] = rebuildOcrPages([{ pageId: "wrapped-arrow-result", pageNumber: 1, linesJson: JSON.stringify(raw) }]);
+  const line = page.lines.find(line => line.sourceLineIds.includes("wrapped-name-first"));
+  assert.ok(line?.text.startsWith("中性粒细胞数目(Neu#)"));
+  assert.equal(line?.candidateKind, "scalar");
+  assert.deepEqual(line?.sourceLineIds, ["wrapped-name-first", "wrapped-name-second", "wrapped-name-result"]);
+});
+
+test("does not join independent labels when another textual result occupies the same band", () => {
+  const raw = [
+    { id: "label-first", text: "菌群多样性", confidence: .99, box: [0, 0, 160, 40] },
+    { id: "label-result-first", text: "++", confidence: .99, box: [400, 10, 550, 50] },
+    { id: "label-second", text: "优势菌", confidence: .99, box: [0, 47, 100, 87] },
+    { id: "label-result-second", text: "明性短杆菌", confidence: .99, box: [400, 60, 550, 100] },
+  ];
+  const [page] = rebuildOcrPages([{ pageId: "independent-label-results", pageNumber: 1, linesJson: JSON.stringify(raw) }]);
+  assert.ok(!page.lines.some(line => line.text.includes("菌群多样性优势菌")));
 });
 
 test("recovers a dictionary item whose value is glued to its name only with aligned high-confidence table evidence", () => {
@@ -1911,7 +2038,7 @@ test("injects the inherited table header into scalar units for continued pages",
       "项目 | 结果 | 参考值",
       "全血粘度（低切） | 16.53 | 9.5~15.2",
     ]),
-    page(2, ["未收录血流变相对指数 | 3.92 | 2.23~4.6"]),
+    page(2, ["未收录血流变相对指数 | 无法判读 | 2.23~4.6"]),
   ]);
   const continued = rebuilt[1].lines.find((line) =>
     line.text.includes("未收录血流变相对指数"),
@@ -1941,7 +2068,7 @@ test("limits scalar AI context to the candidate's nearest section and table head
       "白细胞计数 | 5.2 | 10^9/L | 3.5~9.5",
       "【肾功能】",
       "名称 | 检查结果 | 参考范围",
-      "泽塔相位参数 | 7.1 | 3.0~8.0",
+      "泽塔相位参数 | 无法判读 | 3.0~8.0",
     ]),
     page(2, ["报告结束"]),
   ]);
@@ -4981,6 +5108,27 @@ test("overview depth packs scalar pages under doubled limits", () => {
   }
 });
 
+test("wrapped name groups never retain a shorter prefix when the terminal group fails", () => {
+  const pieces = ["合成检测", "项目", "甲"].map((text, index) => ({
+    text, box: { left: 10, top: index * 40, right: 110, bottom: index * 40 + 30 },
+  }));
+  assert.deepEqual(wrappedTableNameGroups(pieces, item => item.box, item => item.text, () => true, group => group.length === 3), [pieces]);
+  assert.deepEqual(wrappedTableNameGroups(pieces, item => item.box, item => item.text, () => true, group => group.length === 2 && group[0] === pieces[0]), []);
+});
+
+test("wrapped name recovery uses the unique numeric result instead of a status cell", () => {
+  const raw = [
+    { id: "status-name-a", text: "中性粒细", confidence: .99, box: [0, 0, 120, 30] },
+    { id: "status-name-b", text: "胞绝对值", confidence: .99, box: [0, 33, 120, 63] },
+    { id: "status-value", text: "5.89", confidence: .99, box: [200, 0, 300, 30] },
+    { id: "status-label", text: "正常", confidence: .99, box: [350, 0, 400, 30] },
+    { id: "status-unit", text: "10^9/L", confidence: .99, box: [450, 0, 550, 30] },
+    { id: "status-reference", text: "1.8-6.3", confidence: .99, box: [600, 0, 700, 30] },
+  ];
+  const [page] = rebuildOcrPages([{ pageId: "wrapped-status-result", pageNumber: 1, linesJson: JSON.stringify(raw) }]);
+  assert.ok(page.lines.some(line => line.text.startsWith("中性粒细胞绝对值")));
+});
+
 test("reconstructs two-line table names with one result and retains cell sources", () => {
   for (const resultTop of [30, 37, 44]) {
     for (const [firstName, secondName] of [["低密度脂蛋", "白胆固醇"], ["低密度脂蛋白胆固", "醇"]]) {
@@ -5183,7 +5331,7 @@ test('keeps fused reference/unit fields and panel ordinals in their own columns'
   const [p]=rebuildOcrPages([{pageId:'unit-panels',pageNumber:1,linesJson:JSON.stringify(raw)}]);
   const facts=p.lines.flatMap(localObservationsForLine);
   const mono=facts.find(f=>f.itemName==='单核细胞绝对值')!;
-  assert.ok(mono);assert.equal(mono.unit,'10"9/L');
+  assert.ok(mono);assert.equal(mono.unit,'10^9/L');
   assert.equal(mono.referenceText,'1-9');assert.equal(mono.referenceHigh,9);
   assert.deepEqual(mono.sourceMap.item.sourceLineIds.sort(),['n1']);
   assert.deepEqual(mono.sourceMap.unit?.sourceLineIds,['fused']);
@@ -5221,4 +5369,262 @@ test('overview retains a vaccination attachment in a mixed discharge document wi
  const narrative=plan.units.filter(unit=>unit.route==='narrative').map(unit=>unit.text).join('\n');
  assert.match(narrative,/合成测试疫苗/);assert.match(narrative,/2026-10-22/);
  assert.equal(plan.documentClassification.primaryType,'inpatient');
+});
+
+test('fused code and result header retains separate table semantics',()=>{
+ const raw:any[]=[];
+ const add=(id:string,text:string,x:number,y:number)=>raw.push({id,text,confidence:.99,box:[x,y,x+100,y+20]});
+ add('section','【尿常规】',0,0);
+ ['项目','简称 结果','标志','单位','参考区间'].forEach((text,index)=>add(`header-${index}`,text,index*200,30));
+ ['合成定性项目甲','SYN1'].forEach((text,index)=>add(`one-${index}`,text,index*200,70));
+ add('one-result','阳性(1+)',400,70);add('one-arrow','↑',425,70);
+ raw.find(line=>line.id==='one-result').box=[300,70,336,90];
+ raw.find(line=>line.id==='one-arrow').box=[486,70,496,90];
+ ['-','阴性'].forEach((text,index)=>add(`one-tail-${index}`,text,index*200+600,70));
+ ['合成定量项目乙','SYN2','1.025 -','-','1.003--1.030'].forEach((text,index)=>add(`two-${index}`,text,index*200,100));
+ ['合成定性项目丙','SYN3','阴性 -','-','阴性'].forEach((text,index)=>add(`three-${index}`,text,index*200,130));
+ ['合成定性项目丁','SYN4','阴性','-','-','阴性'].forEach((text,index)=>add(`four-${index}`,text,index*200,160));
+ const [rebuilt]=rebuildOcrPages([{pageId:'fused-header',pageNumber:1,linesJson:JSON.stringify(raw)}]);
+ const facts=rebuilt.lines.flatMap(localObservationsForLine);
+ assert.equal(facts.length,4);
+ assert.deepEqual(facts.map(f=>f.resultText),['阳性(1+)','1.025','阴性','阴性']);
+ assert.equal(facts[0].sourceMap.result.headerText,'结果');
+ assert.deepEqual(facts[0].sourceMap.result.headerSourceLineIds,['header-1']);
+});
+
+test('headerless ordinal rows retain result, unit, reference and exact source cells',()=>{
+ const [rebuilt]=rebuildOcrPages([page(1,[
+  '| 血常规五分类[CBC+DIFF] | 结 果 | 单 位 |','1 | 白细胞计数WBC | 6.16 | x10^9/L | 3.50 - 9.50 | 流式细胞术',
+  '2 | 淋巴细胞比例LY | 0.376 |  | 0.200 - 0.500 | 计算法',
+  '3 | 中性分叶粒细胞计数NEUT | 3.29 | x10^9/L | 1.80 - 6.30 | 流式细胞术',
+ ])]);
+ const facts=rebuilt.lines.flatMap(localObservationsForLine);
+ assert.equal(facts.length,3);
+ assert.deepEqual(facts.map(f=>[f.resultText,f.unit,f.referenceText]),[['6.16','x10^9/L','3.50-9.50'],['0.376',null,'0.200-0.500'],['3.29','x10^9/L','1.80-6.30']]);
+ assert.ok(facts.every(f=>f.sectionName?.includes('血常规五分类[CBC+DIFF]')));
+ const source=JSON.parse(JSON.stringify(rebuilt.lines));
+ const first=facts[0];
+ assert.ok(first.sourceMap.result.sourceLineIds.includes(source.find((line:any)=>line.text.startsWith('1 |')).sourceCells[2].sourceLineIds[0]));
+});
+
+test('unsafe table rows with complete ordered coordinate evidence remain usable',()=>{
+ const raw:any[]=[];
+ const add=(id:string,text:string,x:number,y:number)=>raw.push({id,text,confidence:.99,box:[x,y,x+100,y+20],tableUnsafe:true});
+ ['项','结果','单位','参考区间','方法'].forEach((text,index)=>add(`header-${index}`,text,[155,614,776,972,1146][index],20));
+ ['1','白细胞总数','6.16','x10^9/L','3.50-9.50','流式细胞术'].forEach((text,index)=>add(`row-${index}`,text,[46,99,613,773,997,1146][index],60));
+ raw.find(line=>line.id==='header-0').box=[155,20,188,40];
+ raw.find(line=>line.id==='row-0').box=[46,60,63,80];
+ raw.find(line=>line.id==='row-1').box=[99,60,390,80];
+ const [rebuilt]=rebuildOcrPages([{pageId:'unsafe-complete-row',pageNumber:1,linesJson:JSON.stringify(raw)}]);
+ const facts=rebuilt.lines.flatMap(localObservationsForLine);
+ assert.equal(facts.length,1);
+ assert.equal(facts[0].resultText,'6.16');
+});
+
+test('two measurement panels recover a merged final row when unit cells are empty',()=>{
+ const raw:Array<{id:string;text:string;confidence:number;box:number[];tableUnsafe?:boolean}>=[];
+ const add=(id:string,text:string,x:number,y:number)=>raw.push({id,text,confidence:.99,box:[x,y,x+100,y+20],tableUnsafe:true});
+ ['项目名称','','结果','单位','参考区间','项目名称','结果','单位','参考区间'].forEach((text,index)=>{
+  add(`header-${index}`,text,[80,350,520,650,750,865,1290,1410,1490][index],20);
+  raw[raw.length-1].tableUnsafe=false;
+  if (!text) raw[raw.length-1].box=[];
+ });
+ [
+  ['left-name','嗜酸性粒细胞百分比（EO%）',80],['left-result','6.2',520],['left-reference','0.4-8.0',750],
+  ['right-name','大型血小板比率（P-LCR）',865],['right-result','18.4↓',1290],['right-reference','19.5-41.9',1490],
+ ].forEach(([id,text,x])=>add(String(id),String(text),Number(x),60));
+ const [rebuilt]=rebuildOcrPages([{pageId:'synthetic-two-panels',pageNumber:1,linesJson:JSON.stringify(raw)}]);
+ const facts=rebuilt.lines.flatMap(localObservationsForLine);
+ assert.equal(facts.length,2);
+ assert.deepEqual(facts.map(f=>f.resultText),['6.2','18.4↓']);
+ assert.deepEqual(facts.map(f=>f.referenceText),['0.4-8.0','19.5-41.9']);
+});
+
+test('serial and detached parenthesized code cells cannot displace the result column',()=>{
+ const source=page(1,[
+  '检验报告','项 | 结果 | 单位 | 参考区间 | 方法',
+  '2 | 白细胞总数 | （WBC） | 29.59 | 109/L | 3.5~9.5',
+  '14 | 血红蛋白 | （HGB） | 153 | g/L | 130~175',
+ ]);
+ source.linesJson=JSON.stringify((JSON.parse(source.linesJson) as object[]).map(line=>({...line,tableUnsafe:true})));
+ const [rebuilt]=rebuildOcrPages([source]);
+ const facts=rebuilt.lines.flatMap(localObservationsForLine);
+ assert.equal(facts.length,2);
+ assert.deepEqual(facts.map(f=>f.numericValue),[29.59,153]);
+ assert.deepEqual(facts.map(f=>f.unit),['10^9/L','g/L']);
+ assert.ok(facts.every(f=>f.sourceMap.result.text===String(f.numericValue)));
+});
+
+
+test('coordinate-aligned unknown rows close locally without model header cells', () => {
+  const rows = [
+    ['项目名称', '结果', '单位', '参考范围'],
+    ['合成未知项目', '12.5', 'mmol/L', '0-20'],
+  ];
+  const raw = [
+    { id: 'coordinate-header', text: rows[0].join(' | '), confidence: .99, box: [0, 0, 680, 24] },
+    ...rows[1].map((text, column) => ({
+      id: `coordinate-1-${column}`, text, confidence: .99,
+      box: [column * 180, 50, column * 180 + 140, 74],
+    })),
+  ];
+  const [page] = rebuildOcrPages([{ pageId: 'coordinate-only', pageNumber: 1, linesJson: JSON.stringify(raw) }]);
+  const line = page.lines.find(item => item.sourceLineIds.includes('coordinate-1-0'));
+  assert.ok(line);
+  assert.equal(line.tableStructureUnsafe, false);
+  assert.equal(line.projectHeaderCells, undefined);
+  assert.ok(line.tableHeaderSourceLineIds?.length);
+  assert.equal(line.localObservation?.itemName, '合成未知项目');
+  assert.equal(line.localObservation?.numericValue, 12.5);
+  assert.equal(line.localObservation?.unit, 'mmol/L');
+  assert.deepEqual(line.localObservation?.sourceMap.item.sourceLineIds, ['coordinate-1-0']);
+  assert.deepEqual(line.localObservation?.sourceMap.result.sourceLineIds, ['coordinate-1-1']);
+});
+
+test('qualitative results retain an independent serial column during row alignment', () => {
+  const rows = [
+    ['项目名称', '结果', '单位', '参考范围'],
+    ['1', '合成定性项目', '阴性(-)', 's/co', '阴性(-)'],
+  ];
+  const raw = rows.flatMap((cells, row) => cells.map((text, column) => ({
+    id: `qualitative-${row}-${column}`, text, confidence: .99,
+    box: [column * 170, row * 50, column * 170 + 135, row * 50 + 24],
+  })));
+  const [page] = rebuildOcrPages([{ pageId: 'qualitative-ordinal', pageNumber: 1, linesJson: JSON.stringify(raw) }]);
+  const line = page.lines.find(item => item.sourceLineIds.includes('qualitative-1-1'));
+  assert.ok(line);
+  assert.equal(line.localObservation?.itemName, '合成定性项目');
+  assert.equal(line.localObservation?.resultText, '阴性(-)');
+  assert.deepEqual(line.localObservation?.sourceMap.item.sourceLineIds, ['qualitative-1-1']);
+  assert.deepEqual(line.localObservation?.sourceMap.result.sourceLineIds, ['qualitative-1-2']);
+});
+
+test('merged panel heading rows switch the section instead of inheriting the previous exam', () => {
+  const rebuilt = rebuildOcrPages([
+    page(1, [
+      '【甲状腺彩超】',
+      '项目 | 结果',
+      '甲状腺形态大小正常，未见明显异常回声。',
+      '【血常规】 | 检测机构: 合成机构 检测时间: 2026-01-02 09:53:09 【备注: 无】 | 样本类型: 全血 | 样本性状: 样本正常 |',
+      '项目 | 简称 | 结果 提示 | 单位 | 参考区间',
+      '白细胞计数 | WBC | 8.34 - | 10^9/L | 3.5-9.5',
+      '红细胞计数 | RBC | 5.48 - | 10^12/L | 4--5.5',
+      '【尿常规】 | 检测机构: 合成机构 检测时间: 2026-01-02 11:15:10 【备注: 无】 | 样本类型: 尿液 | 样本性状: 样本正常 |',
+      '项目 | 简称 | 结果 | 提示 | 单位 | 参考区间',
+      '尿蛋白质 | PRO | 阴性 - | - | 阴性',
+    ]),
+  ]);
+  const plan = planRebuiltOcrPages('merged-panel-heading', rebuilt);
+  const byText = new Map(plan.pages[0].lines.map(line => [line.text, line.sectionName]));
+  assert.equal(byText.get('白细胞计数 | WBC | 8.34 - | 10^9/L | 3.5-9.5'), '血常规');
+  assert.equal(byText.get('红细胞计数 | RBC | 5.48 - | 10^12/L | 4--5.5'), '血常规');
+  assert.equal(byText.get('尿蛋白质 | PRO | 阴性 - | - | 阴性'), '尿常规');
+  assert.notEqual(byText.get('甲状腺形态大小正常，未见明显异常回声。'), '血常规');
+});
+
+test('administrative bracket headings do not become report sections', () => {
+  const rebuilt = rebuildOcrPages([
+    page(1, [
+      '【生化检测】 | 检测机构: 合成机构 | 样本类型: 血清 | 样本性状: 样本正常',
+      '检测时间: 2026-01-02 13:46:24 | 报告时间: 2026-01-02 15:39:39',
+      '【备注: 无】',
+      '项目 | 简称 | 结果 | 提示 | 单位 | 参考区间',
+      '血清总胆固醇 | TC | 5.48 | ↑ | mmol/L | 2.33-5.18',
+      '血清甘油三酯 | TG | 2.61 | ↑ | mmol/L | 0.2-1.70',
+    ]),
+  ]);
+  const plan = planRebuiltOcrPages('administrative-heading', rebuilt);
+  const byText = new Map(plan.pages[0].lines.map(line => [line.text, line.sectionName]));
+  assert.equal(byText.get('血清总胆固醇 | TC | 5.48 | ↑ | mmol/L | 2.33-5.18'), '生化检测');
+  assert.equal(byText.get('血清甘油三酯 | TG | 2.61 | ↑ | mmol/L | 0.2-1.70'), '生化检测');
+  assert.equal(byText.get('【备注: 无】'), '生化检测');
+});
+
+test('retains complete no-special-history results without inventing empty history fields', () => {
+  const [rebuilt] = rebuildOcrPages([page(1, [
+    '【外科】',
+    '既往史(外) | 无特殊 |  |', '手术史名称 | 无特殊 |  |',
+    '外伤史部位 | 无特殊 |  |', '过敏 | 无特殊 |  |',
+    '其他病史 |  |  |', '备注 | 无特殊处理，建议复查',
+  ])]);
+  const facts = rebuilt.lines.flatMap(localObservationsForLine);
+  assert.deepEqual(facts.map(f => [f.itemName, f.resultText]), [
+    ['既往史(外)', '无特殊'], ['手术史名称', '无特殊'],
+    ['外伤史部位', '无特殊'], ['过敏', '无特殊'],
+  ]);
+  assert.ok(facts.every(f => f.numericValue === null && f.unit === null));
+});
+
+test('ultrasound caliper letters remain source labels instead of scalar indicators', () => {
+  const [ultrasound] = rebuildOcrPages([page(1, [
+    '超声检查报告单', 'L 1.5 cm', 'R 2.5 mm', '肝脏长径 | 120 | mm',
+  ])]);
+  for (const text of ['L 1.5 cm', 'R 2.5 mm']) {
+    const line = ultrasound.lines.find(l => l.text === text);
+    assert.ok(line);
+    assert.equal(line.candidate, false);
+    assert.equal(line.contentRole, 'chart_axis');
+  }
+  assert.notEqual(ultrasound.lines.find(l => l.text.includes('肝脏长径'))?.contentRole, 'chart_axis');
+  const [ordinary] = rebuildOcrPages([page(1, ['普通检查', 'L 1.5 cm'])]);
+  assert.notEqual(ordinary.lines.find(l => l.text === 'L 1.5 cm')?.contentRole, 'chart_axis');
+  const [table] = rebuildOcrPages([page(1, ['超声检查报告单', '项目 | 结果 | 单位', 'L | 1.5 | cm'])]);
+  assert.notEqual(table.lines.find(l => l.text.startsWith('L |'))?.contentRole, 'chart_axis');
+});
+
+test('recovers explicitly labelled bilateral values from a unique shared name and unit cell', () => {
+  const rebuild = (cells: string[], weak = -1) => rebuildOcrPages([{
+    pageId: 'bilateral-shared-label', pageNumber: 1,
+    linesJson: JSON.stringify(cells.map((text, index) => ({
+      id: `bilateral-cell-${index}`, text, confidence: index === weak ? .6 : .99,
+      box: [index * 180, 50, index * 180 + 150, 75], tableUnsafe: true,
+    }))),
+  }])[0];
+  const rebuilt = rebuild(['右：1315', '左：1395', '2000', 'PWV(cm/s)', '√R', 'LD', '血管模型']);
+  const facts = rebuilt.lines.flatMap(localObservationsForLine);
+  assert.deepEqual(facts.map(f => [f.itemName, f.numericValue, f.unit]), [
+    ['PWV（右）', 1315, 'cm/s'], ['PWV（左）', 1395, 'cm/s'],
+  ]);
+  assert.deepEqual(facts[0].sourceMap.item.sourceLineIds, ['bilateral-cell-3']);
+  assert.deepEqual(facts[0].sourceMap.result.sourceLineIds, ['bilateral-cell-0']);
+  assert.deepEqual(facts[0].sourceMap.qualifier?.sourceLineIds, ['bilateral-cell-0']);
+  assert.deepEqual(facts[1].sourceMap.result.sourceLineIds, ['bilateral-cell-1']);
+  const equal = rebuild(['眼压(mmHg)', '左：16', '右：16']).lines.flatMap(localObservationsForLine);
+  assert.deepEqual(equal.map(f => [f.itemName, f.numericValue]), [['眼压（左）', 16], ['眼压（右）', 16]]);
+  for (const cells of [
+    ['右：1315', '右：1395', 'PWV(cm/s)'],
+    ['右：1315', '左：1395', 'PWV(cm/s)', '眼压(mmHg)'],
+    ['右：1315', '左：1395', 'PWV(unknown-unit)'],
+    ['右：1315', '左：1395', '参考范围(cm/s)'],
+    ['右：1315', '左：1395', '结果(cm/s)'],
+    ['右：1315', '左：1395'],
+  ]) assert.equal(rebuild(cells).lines.flatMap(localObservationsForLine).length, 0);
+  assert.equal(rebuild(['右：1315', '左：1395', 'PWV(cm/s)'], 0).lines.flatMap(localObservationsForLine).length, 0);
+});
+
+test('document profiles retain merged panel headings after the sampled opening pages', () => {
+  const biochemical = '【生化检测】 | 检测机构: 合成机构 | 样本类型: 血清';
+  const rheumatology = '【风湿检测】 | 检测机构: 合成机构 | 样本类型: 血清';
+  const rebuilt = rebuildOcrPages([
+    page(1, ['健康检查报告', '一般检查']),
+    page(2, ['检查结果汇总']),
+    page(3, [
+      biochemical,
+      '检测时间: 2026-01-02 13:46:24 | 报告时间: 2026-01-02 15:39:39',
+      '【备注: 无】',
+      '项目 | 简称 | 结果 | 提示 | 单位 | 参考区间',
+      '血清总胆固醇 | TC | 5.48 | ↑ | mmol/L | 2.33-5.18',
+      rheumatology,
+      '检测时间: 2026-01-02 13:42:03 | 报告时间: 2026-01-02 14:17:44',
+      '项目 | 简称 | 结果 | 提示 | 单位 | 参考区间',
+      '类风湿因子 | RF | 12.00 | - | IU/L | ≤20',
+    ]),
+  ]);
+  const plan = planRebuiltOcrPages('merged-panel-document', rebuilt, 'detailed');
+  const document = plan.units.find(unit => unit.route === 'document');
+  assert.ok(document);
+  assert.ok(document.text.includes(biochemical));
+  assert.ok(document.text.includes(rheumatology));
+  assert.ok(document.text.indexOf(biochemical) < document.text.indexOf('13:46:24'));
+  assert.ok(document.text.indexOf(rheumatology) < document.text.indexOf('13:42:03'));
 });

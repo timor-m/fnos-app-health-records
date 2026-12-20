@@ -29,6 +29,14 @@ test('separates missing, invented, duplicate and field-error observations', () =
   assert.equal(score.complete, 0);
 });
 
+test('reference comparison tolerates printed or clipped outer parentheses without changing stored text', () => {
+  for (const value of ['(0-20)', '(0-20', '（0-20）']) {
+    const score = scoreObservations([fact], [{ ...fact, referenceText: value }]);
+    assert.equal(score.fieldErrors.referenceText, 0);
+    assert.equal(score.complete, 1);
+  }
+});
+
 test('matches repeated names by occurrence context without hiding swapped values or pages', () => {
   const expected = [fact, { ...fact, value: 24, resultText: '24', pageNumber: 2 }];
   assert.equal(scoreObservations(expected, [...expected].reverse()).complete, 2);

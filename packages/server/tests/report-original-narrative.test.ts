@@ -3,6 +3,14 @@ import test from 'node:test';
 import { restoreOriginalNarrativeSections, collectOriginalNarrativeSections, originalNarrativeFieldsFromSections, parseNarrativeSectionReferences } from '../services/report-original-narrative';
 const page=(pageNumber:number,texts:string[])=>({pageNumber,lines:texts.map((text,index)=>({id:`p${pageNumber}-${index}`,text}))});
 
+test('imaging diagnosis is separate from findings and ends before staff signatures',()=>{
+ const fields=originalNarrativeFieldsFromSections(collectOriginalNarrativeSections([
+  page(1,['影像所见：','合成所见原文。','影像诊断:','合成诊断原文。','审核医生：','合成医师']),
+ ]));
+ assert.equal(fields.findings,'【第 1 页 · 影像所见】\n影像所见：\n合成所见原文。');
+ assert.equal(fields.impression,'【第 1 页 · 影像诊断】\n影像诊断:\n合成诊断原文。');
+});
+
 test('retains every department summary, conclusion, finding and recommendation in source order',()=>{
  const pages=[page(1,['检查所见：','所见原文甲。','结论：合成结论甲。','医生建议：','建议原文甲。','内科小结：','内科小结原文。']),
   page(2,['第 2 页','外科小结：','外科小结原文。','超声结论：','合成结论乙。','医生建议：','建议原文乙。','临床诊断：','其他字段不得混入。'])];

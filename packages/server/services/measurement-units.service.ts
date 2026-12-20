@@ -6,7 +6,7 @@ import { ensureCoreDictionaryMaterialized } from "./indicator-dictionary.service
  * 与 indicator_catalog 中的 default_unit / allowed_units_json 合并后生成最终匹配模式。
  */
 const fallbackUnits = [
-  `10\\s*[\\^"'’~°˚]?\\s*\\d+\\/[L1]`,
+  `[xX×]?\\s*10\\s*[\\^"'’~°˚]?\\s*\\d+\\/[L1]`,
   /* OCR 常丢斜杠（mmolL、mgdL）：mol 族和质量/体积族放行斜杠可选。
      g/L、U/L 保持严格——gl、ul 会误伤 globulin、result 等英文单词。
      单位尾的字母 l/I 常被误读为数字 1（fL→f1、mg/dL→mg/d1、IU/L→1U/L），统一放行 [L1]/[I1l]。 */
@@ -80,7 +80,7 @@ function dictionaryUnits() {
       }
     } catch { /* 字典单位损坏时忽略，由通用列表兜底 */ }
   }
-  return [...units].filter(Boolean).sort();
+  return [...units].filter(unit => unit && !/^(?:[-+±]+|阴性|阳性|弱阳性|正常|异常)$/.test(unit)).sort();
 }
 
 let cachedPattern: RegExp | null = null;
@@ -110,7 +110,7 @@ export function measurementUnitStripPattern() {
  */
 const foldedSlashlessUnits: Record<string, string> = {
   mmoll: "mmol/L",
-  umoll: "umol/L",
+  umoll: "μmol/L",
   nmoll: "nmol/L",
   pmoll: "pmol/L",
   mgdl: "mg/dL",
@@ -123,14 +123,18 @@ const foldedSlashlessUnits: Record<string, string> = {
   p9: "pg",
   mmh9: "mmHg",
   mmol1: "mmol/L",
-  umol1: "umol/L",
+  umol1: "μmol/L",
   nmol1: "nmol/L",
   pmol1: "pmol/L",
   mgd1: "mg/dL",
   mg1: "mg/L",
+  ngd1: "ng/dL",
+  ngdl: "ng/dL",
   ngm1: "ng/mL",
   ug1: "μg/L",
-  g1: "g/L"
+  g1: "g/L",
+  gl: "g/L",
+  uml: "U/mL"
 };
 
 /** 折叠单位用于比对：去空白和斜杠、小写、μ 统一为 u。 */
@@ -144,6 +148,9 @@ function foldUnit(value: string) {
 
 /** 把 OCR 变体单位（如丢斜杠的 mmolL）矫正为规范写法；无法识别时返回 null。 */
 export function canonicalMeasurementUnit(value: string) {
+  const normalized = normalizeUnit(value);
+  const power = normalized.match(/^([xX×]?)10[\^"'’~°˚]?([1-9]\d?)\/[L1]$/);
+  if (power) return `${power[1] ? "×" : ""}10^${power[2]}/L`;
   return foldedSlashlessUnits[foldUnit(value)] || null;
 }
 

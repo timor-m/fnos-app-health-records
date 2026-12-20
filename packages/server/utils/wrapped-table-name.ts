@@ -14,7 +14,7 @@ export function wrappedTableNameGroups<T>(
     const overlap = Math.min(a.right, b.right) - Math.max(a.left, b.left);
     return first !== second && height > 0 && b.top >= a.bottom - height * .2
       && b.top - a.bottom <= height * .7 && Math.abs(a.left - b.left) <= height * .6
-      && overlap >= Math.min(a.right - a.left, b.right - b.left) * .7;
+      && overlap >= Math.min(a.right - a.left, b.right - b.left) * .6;
   };
   const candidates: T[][] = [];
   for (const first of pieces) {
@@ -26,8 +26,8 @@ export function wrappedTableNameGroups<T>(
       if (next.length !== 1 || group.includes(next[0]) || !canJoin(name, text(next[0]))) break;
       group.push(next[0]);
       name += text(next[0]);
-      if (accepts(group)) candidates.push([...group]);
     }
+    if (group.length > 1 && accepts(group)) candidates.push([...group]);
   }
   // A full three/four-line name supersedes its valid two-line subsets.
   const maximal = candidates.filter(group => !candidates.some(other => other.length > group.length && group.every(piece => other.includes(piece))));

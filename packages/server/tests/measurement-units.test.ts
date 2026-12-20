@@ -29,6 +29,12 @@ test("result cell units canonicalize OCR lookalike variants", () => {
     assert.equal(unitFromResultCell("12 1U/L"), "1U/L");
     assert.equal(canonicalMeasurementUnit("f1"), "fL");
     assert.equal(canonicalMeasurementUnit("mg/d1"), "mg/dL");
+    assert.equal(canonicalMeasurementUnit("ng/d1"), "ng/dL");
+    assert.equal(canonicalMeasurementUnit("g/1"), "g/L");
+    assert.equal(canonicalMeasurementUnit("U/ml"), "U/mL");
+    assert.equal(canonicalMeasurementUnit("10~9/L"), "10^9/L");
+    assert.equal(canonicalMeasurementUnit("109/L"), "10^9/L");
+    assert.equal(canonicalMeasurementUnit("X10~12/L"), "×10^12/L");
     /* 规范写法幂等：含斜杠单位折叠后命中自身，fL 无斜杠不命中变体表 */
     assert.equal(canonicalMeasurementUnit("mmol/L"), "mmol/L");
     assert.equal(canonicalMeasurementUnit("fL"), null);
@@ -36,6 +42,21 @@ test("result cell units canonicalize OCR lookalike variants", () => {
     closeDatabaseForTests();
     delete process.env.STORAGE_DIR;
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('categorical result tokens from dictionary compatibility lists are not inferred as units', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'categorical-result-units-'));
+  process.env.STORAGE_DIR = directory;
+  try {
+    for (const value of ['阴性', '阳性', '阴性(-)', '阳性(1+)', '+', '++']) {
+      assert.equal(unitFromResultCell(value), null, value);
+    }
+    assert.equal(unitFromResultCell('1.2 U/mL 阳性'), 'U/mL');
+  } finally {
+    closeDatabaseForTests();
+    delete process.env.STORAGE_DIR;
+    rmSync(directory, {recursive: true, force: true});
   }
 });
 

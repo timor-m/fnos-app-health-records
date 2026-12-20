@@ -10,13 +10,29 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { observationForScore, scoreObservations, scoreContribution, scoreTrendAdmission, visionItemSourceIds } from './ocr-evaluation-score';
 import type { AiEvidence, AiExtractionResult, AiObservation } from '../packages/server/services/ai-extraction.service';
+import type { AiSettingsInput } from '../packages/server/services/ai-settings.service';
 
 type Page = { pageNumber: number; lines: Array<Record<string, unknown>>; engineLines?: Array<Record<string, unknown>>; imagePath?: string | null };
 type LayoutCase = { name: string; lines?: Page['lines']; pages?: Page[]; expected: Array<Record<string, unknown>>;
   elapsedMs?: number; ocr?: { status?: string; backend?: string; version?: string; workerSha256?: string; fontSha256?: string } };
 const safeCode = (error: unknown) => {
-  const code = (error as { code?: unknown })?.code;
+  const source = error as { code?: unknown; data?: { code?: unknown } };
+  const code = source?.code ?? source?.data?.code;
   return typeof code === 'string' && /^[A-Z_]{2,80}$/.test(code) ? code : 'EVALUATION_FAILED';
+};
+const auditObservation = (value: unknown) => {
+  const row = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  return {
+    itemName: String(row.itemName ?? row.name ?? ''),
+    resultText: String(row.resultText ?? row.value ?? ''),
+    numericValue: typeof row.numericValue === 'number' ? row.numericValue : null,
+    unit: row.unit == null ? null : String(row.unit),
+    referenceText: row.referenceText == null ? null : String(row.referenceText),
+    evidence: Array.isArray(row.evidence) ? row.evidence.map(entry => {
+      const item = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+      return { pageNumber: Number(item.pageNumber) || null, quote: String(item.quote || '') };
+    }) : [],
+  };
 };
 
 async function main() {
@@ -24,7 +40,8 @@ async function main() {
   if (!input || !output || resolve(input) === resolve(output)) throw new Error('Expected separate OCR_INPUT.json SCORE_OUTPUT.json');
   const options = Object.fromEntries(flags.map(flag => { const index = flag.indexOf('='); return [flag.slice(0,index),flag.slice(index+1)]; }));
   const stage = options['--stage'] || 'ocr', aiMode = options['--ai'] || 'offline';
-  if (flags.some(flag => !/^--(?:stage|ai|ai-config|cases)=/.test(flag)) || !['ocr','pipeline'].includes(stage) || !['offline','live'].includes(aiMode)) throw new Error('Invalid evaluation options');
+  const referenceAudit = options['--audit'] === 'reference';
+  if (flags.some(flag => !/^--(?:stage|ai|ai-config|cases|audit)=/.test(flag)) || !['ocr','pipeline'].includes(stage) || !['offline','live'].includes(aiMode) || (options['--audit'] && !referenceAudit)) throw new Error('Invalid evaluation options');
   if (aiMode === 'live' && stage !== 'pipeline') throw new Error('Live AI requires pipeline stage');
   const configPath = options['--ai-config'] || process.env.OCR_EVAL_AI_CONFIG;
   if (aiMode === 'live' && !configPath) throw new Error('Live AI requires an explicit settings file');
@@ -43,10 +60,26 @@ async function main() {
   try {
     const db = getDatabase();
     if (aiMode === 'live') {
-      const config = JSON.parse(readFileSync(configPath!, 'utf8'));
-      if (config.apiKeyEnv) { config.apiKey = process.env[String(config.apiKeyEnv)] || ''; delete config.apiKeyEnv; }
-      saveAiSettings({ ...config, enabled: true, extractionDepth: 'detailed' });
-      if (!isAiExtractionConfigured()) throw new Error('AI_NOT_CONFIGURED');
+      let config: AiSettingsInput & { apiKeyEnv?: string };
+      try { config = JSON.parse(readFileSync(configPath!, 'utf8')); }
+      catch { throw Object.assign(new Error('Invalid AI configuration JSON'), { code: 'AI_CONFIG_INVALID_JSON' }); }
+      if (config.apiKeyEnv && process.env[config.apiKeyEnv]) { config.apiKey = process.env[config.apiKeyEnv]; }
+      delete config.apiKeyEnv;
+      try { saveAiSettings({ ...config, enabled: true, extractionDepth: 'detailed' }); }
+      catch (error) {
+        const code = safeCode(error);
+        throw Object.assign(new Error('Unable to save AI evaluation settings'), { code: code === 'EVALUATION_FAILED' ? 'AI_CONFIG_SAVE_FAILED' : code });
+      }
+      if (!isAiExtractionConfigured()) {
+        const { getAiTaskSettings } = await import('../packages/server/services/ai-settings.service.ts');
+        const { aiProviderHasCredentials } = await import('../packages/server/services/ai-provider.ts');
+        const settings = getAiTaskSettings('report_extraction', true);
+        const code = !settings.baseUrl ? 'AI_BASE_URL_NOT_CONFIGURED'
+          : !settings.model ? 'AI_MODEL_NOT_CONFIGURED'
+            : !aiProviderHasCredentials(settings.provider, settings.apiKey, settings.headers) ? 'AI_CREDENTIALS_NOT_CONFIGURED'
+              : 'AI_NOT_CONFIGURED';
+        throw Object.assign(new Error('AI evaluation is not configured'), { code });
+      }
     } else saveAiSettings({ enabled: false, extractionDepth: 'detailed' });
     const cases = JSON.parse(readFileSync(input,'utf8')) as LayoutCase[];
     if (!Array.isArray(cases)) throw new Error('Expected case array');
@@ -101,6 +134,7 @@ async function main() {
       const result: Record<string, unknown> = {
         case: index + 1, layout: /^[a-z0-9-]{1,80}$/.test(item.name) ? item.name : `case-${index+1}`,
         ...localScore, ocrElapsedMs: Number(item.elapsedMs || 0),
+        ...(referenceAudit ? { referenceAudit: { expected: expected.filter(observation => observation.referenceText !== undefined).map(auditObservation) } } : {}),
         stages: { ocr: { status: ['executed','skipped','modified'].includes(item.ocr?.status || '') ? item.ocr!.status : 'replayed',
           reason: item.ocr?.status ? undefined : 'supplied_ocr_lines_not_engine_execution', metadata: item.ocr || null },
           planner: { status: 'executed', score: localScore }, ai: skipped(stage === 'ocr' ? 'ocr_stage_only' : 'offline_no_model_calls'),
@@ -183,6 +217,9 @@ async function main() {
                 contribution:visionCalls ? scoreContribution(expected,beforeVision ? scored(beforeVision) : local,merged) : null},
               local:localScore,contribution:scoreContribution(expected,local,merged),
             });
+            if (referenceAudit) Object.assign(result.referenceAudit as object, {
+              raw: rawActive.map(auditObservation), accepted: acceptedText.map(auditObservation), merged: merged.map(auditObservation),
+            });
           }
           activeStage = 'persistence';
           persistAiExtraction(reportId,jobId,execution.result,execution.inputCharacters);
@@ -190,6 +227,7 @@ async function main() {
             o.reference_text AS referenceText,o.reference_low AS referenceLow,o.reference_high AS referenceHigh,o.abnormal_flag AS abnormalFlag,
             o.evidence_json AS evidenceJson,ex.time_text AS timeText FROM observations o
             LEFT JOIN observation_examinations oe ON oe.observation_id=o.id LEFT JOIN report_examinations ex ON ex.id=oe.examination_id WHERE o.report_id=?`).all(reportId);
+          if (referenceAudit) Object.assign(result.referenceAudit as object, { persisted: stored.map(auditObservation) });
           stages.persistence = {status:'executed',score:scoreObservations(expected,stored.map(row => withEvidence(row,JSON.parse(String(row.evidenceJson))))) };
           activeStage = 'trend';
           db.prepare("UPDATE reports SET status='ready' WHERE id=?").run(reportId);
@@ -221,4 +259,4 @@ async function main() {
   } finally { closeDatabaseForTests(); rmSync(runtime,{recursive:true,force:true}); }
 }
 
-main().catch(() => { console.error(JSON.stringify({error:'EVALUATION_FAILED'})); process.exitCode=1; });
+main().catch(error => { console.error(JSON.stringify({error:safeCode(error)})); process.exitCode=1; });

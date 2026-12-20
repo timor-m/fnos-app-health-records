@@ -12,13 +12,13 @@ export type ExaminationSourcePage={id:string;pageNumber:number;lines:Array<{id?:
 export type InferredExamination=ExaminationInput & {sourceKey:string;certain:boolean;risks:string[];wholeReportDate:boolean};
 const digest=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const cells=(text:string)=>text.split(/[|｜\t]/).map(part=>part.trim());
-const examinationBoundary=/(?:报告编号|报告单号|检验单号|检查单号)\s*[:：]|^\s*【?(?:历史|既往)检查结果[（(:：\s]/;
+const examinationBoundary=/(?:报告编号|报告单号|检验单号|检查单号)\s*[:：]|^\s*【?(?:历史|既往)检查结果[（(:：\s]|^\s*【(?!(?:备注|说明|检测机构|检测时间|报告时间|样本类型|样本性状|医师|检验者|审核者)\s*[:：】])[^】\r\n]{1,80}】(?:\s*$|\s*[|｜\t])/;
 function examinationBlocks(page:ExaminationSourcePage) {
  const starts=new Set([0]);
  page.lines.forEach((line,index)=>{
   if(!examinationBoundary.test(line.text))return;
   let start=index;
-  while(start>0 && /^(?:医院名称|机构名称|机构|报告名称|检查项目|检验项目|标本类型|标本|样本类型|检测方法|检验方法)\s*[:：]/.test(page.lines[start-1].text))start--;
+  while(start>0 && /^(?:医院名称|机构名称|检测机构|机构|报告名称|检查项目|检验项目|标本类型|标本|样本类型|检测方法|检验方法)\s*[:：]/.test(page.lines[start-1].text))start--;
   starts.add(start);
  });
  const ordered=[...starts].sort((a,b)=>a-b);
@@ -73,7 +73,7 @@ function metadata(text:string) {
  const capture=(pattern:RegExp)=>text.match(pattern)?.[1]?.trim() || '';
  return {
   reportNumber:capture(/(?:报告编号|报告单号|检验单号|检查单号)\s*[:：]\s*([^\s|｜，,;；]+)/),
-  institution:capture(/(?:医院名称|机构名称|机构)\s*[:：]\s*([^\n|｜，,;；]+)/),
+  institution:capture(/(?:医院名称|机构名称|检测机构|机构)\s*[:：]\s*([^\n|｜，,;；]+)/),
   examinationType:capture(/(?:检查项目|检验项目|报告名称)\s*[:：]\s*([^\n|｜，,;；]+)/),
   specimen:capture(/(?:标本类型|标本|样本类型)\s*[:：]\s*([^\s|｜，,;；]+)/),
   method:capture(/(?:检测方法|检验方法)\s*[:：]\s*([^\n|｜，,;；]+)/)

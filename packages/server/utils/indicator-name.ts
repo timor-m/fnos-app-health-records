@@ -13,9 +13,12 @@ export function cleanIndicatorName(value: string, options: { tableOrdinal?: bool
     .replace(/^(?:No\.?\s*\d{1,3}\s*|\(\d{1,3}\)\s*)/i, '')
     .replace(/^\d{1,3}\s*[*★☆△]+\s*/, '')
     .replace(/^[\s*★☆△]+/, '');
-  // Bare row numbers need table context; numeric medical qualifiers remain intact.
-  if (options.tableOrdinal && !/^\d+(?:小时|分钟|型|羟|α|β|γ|[,，-])/u.test(cleaned)) {
-    cleaned = cleaned.replace(/^\d{1,3}\s*(?=[\p{Script=Han}])/u, '');
+  // Bare row numbers and printed flags need table context; medical qualifiers remain intact.
+  if (options.tableOrdinal && !/^\d+(?:小时|分钟|型|羟|α|β|γ|[,，-]|[Cc](?=[\u3400-\u9fff]|$))/u.test(cleaned)) {
+    cleaned = cleaned.replace(/^\d{1,3}\s*(?=\p{L})/u, '');
+  }
+  if (options.tableOrdinal) {
+    cleaned = cleaned.replace(/^[↑↓▲▼⬆⬇↗↘←→]+|[↑↓▲▼⬆⬇↗↘←→]+$/g, '').trim();
   }
   if (enumerated) {
     cleaned = cleaned

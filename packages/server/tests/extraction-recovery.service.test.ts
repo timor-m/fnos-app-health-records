@@ -84,6 +84,40 @@ test('failed execution or an unreviewed empty publication preserves old results 
   });
 });
 
+test('typed report, sampled and received times remain distinct',async()=>{
+ const row='合成指标 7 U/L';
+ await withReport(['检验报告','申请时间：','2026-02-03','10:10','采样时间：','2026-02-03','11:07','接收时间：','2026-02-03','11:11','报告时间：','2026-02-03','15:45',row],async db=>{
+  const output=await executeAiExtractionPlan('ai','report',async()=>result([one('合成指标','7','U/L',row)]),{visionReview:async()=>null});
+  persistAiExtraction('report','ai',output.result,output.inputCharacters);
+  const saved=db.prepare("SELECT report_issued_at AS issued,sampled_at AS sampled,received_at AS received FROM reports WHERE id='report'").get();
+  assert.deepEqual({...saved},{issued:'2026-02-03 15:45:00',sampled:'2026-02-03 11:07:00',received:'2026-02-03 11:11:00'});
+ });
+});
+
+test('multiple departmental sampling times stay unassigned at report level',async()=>{
+ const row='合成指标 7 U/L';
+ await withReport(['综合报告','采样时间：2026-02-03 11:07','采样时间：2026-02-03 13:46',row],async db=>{
+  const output=await executeAiExtractionPlan('ai','report',async()=>result([one('合成指标','7','U/L',row)]),{visionReview:async()=>null});
+  persistAiExtraction('report','ai',output.result,output.inputCharacters);
+  assert.equal(db.prepare("SELECT sampled_at AS value FROM reports WHERE id='report'").get()?.value,null);
+ });
+});
+
+test('verified narrative content completes a report without numeric observations',async()=>{
+ await withReport(['数字化检查报告','检查日期：2026-01-03','影像所见：合成原文所见。','影像诊断：合成原文结论。'],async db=>{
+  const output=result();
+  output.fields.findings='合成原文所见。';
+  output.fields.impression='合成原文结论。';
+  output.recovery={completed:true,visionStatus:'not_needed',supplementUnits:0,visionRequested:false,unresolvedCandidates:1,measurementCandidates:1};
+  persistAiExtraction('report','ai',output,1);
+  assert.equal(db.prepare("SELECT status FROM reports WHERE id='report'").get()?.status,'ready');
+  const findings=db.prepare("SELECT findings AS value FROM reports WHERE id='report'").get() as {value:string};
+  const impression=db.prepare("SELECT impression AS value FROM reports WHERE id='report'").get() as {value:string};
+  assert.match(findings.value,/合成原文所见/);
+  assert.match(impression.value,/合成原文结论/);
+ });
+});
+
 test('a completed extraction withdraws old points into one comparison snapshot, never trends',async()=>{
   await withReport(['检验报告','合成指标甲 7'],async db=>{
     old(db,'old','合成旧项','12','U/L','合成旧项 | 12 | U/L');

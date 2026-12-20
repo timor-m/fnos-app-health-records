@@ -21,6 +21,16 @@ test('table ordinals and footnotes are removed while codes and medical numbers s
   assert.equal(cleanIndicatorName('弓形虫抗体[IgM]').name,'弓形虫抗体[IgM]');
 });
 
+test('table-only ordinal and abnormal columns do not contaminate item names', () => {
+  assert.equal(cleanIndicatorName('1 WBC白细胞', { tableOrdinal: true }).name, 'WBC白细胞');
+  assert.equal(cleanIndicatorName('合成项目 ↑', { tableOrdinal: true }).name, '合成项目');
+  assert.equal(cleanIndicatorName('合成项目 ↓', { tableOrdinal: true }).name, '合成项目');
+  for (const name of ['13C呼气试验', '14C尿素呼气试验', '24小时尿蛋白定量', '1型胶原', 'β2微球蛋白']) {
+    assert.equal(cleanIndicatorName(name, { tableOrdinal: true }).name, name);
+  }
+  assert.equal(cleanIndicatorName('合成项目 ↑').name, '合成项目 ↑');
+});
+
 test('cleans edge decorations and separates marked codes without removing medical symbols', () => {
   for (const name of ['★合成指标', '合成指标 ★', '**¥ 合成指标 ￥**', '☆合成指标☆']) {
     assert.equal(cleanIndicatorName(name).name, '合成指标');
@@ -87,8 +97,34 @@ test('sanitize preserves unique numbered prose and rejects explicit section labe
     ],
   }).fields.observations;
   const cleaned = sanitizeReportObservations(observations);
-  assert.equal(cleaned.length, 2);
-  assert.match(cleaned[0].resultText, /建议/);
-  assert.equal(cleaned[1].itemName, '血清丙氨酸氨基转移酶');
-  assert.equal(cleaned[1].resultText, '48');
+  assert.equal(cleaned.length, 1);
+  assert.equal(cleaned[0].itemName, '血清丙氨酸氨基转移酶');
+  assert.equal(cleaned[0].resultText, '48');
+});
+
+test('sanitize repairs code and flag-column contamination only with matching row evidence', () => {
+  const observations = normalizeAiExtraction({
+    observations: [
+      {
+        itemName: '合成定量项目', resultText: 'SYN', unit: 'U/L',
+        evidence: [{ pageNumber: 1, quote: '合成定量项目 | SYN | 12.5 | - | U/L | 0-20' }],
+      },
+      {
+        itemName: '合成血细胞项目', resultText: '8.34 -', numericValue: 8.34, unit: 'U/L',
+        evidence: [{ pageNumber: 1, quote: '合成血细胞项目 | SYN2 | 8.34 | - | U/L | 0-20' }],
+      },
+      {
+        itemName: '合成血型项目', resultText: 'A', numericValue: null,
+        evidence: [{ pageNumber: 1, quote: '合成血型项目 | A' }],
+      },
+    ],
+  }).fields.observations;
+  const cleaned = sanitizeReportObservations(observations);
+  assert.equal(cleaned.length, 3);
+  assert.equal(cleaned[0].resultText, '12.5');
+  assert.equal(cleaned[0].numericValue, 12.5);
+  assert.equal(cleaned[0].itemCode, 'SYN');
+  assert.equal(cleaned[1].resultText, '8.34');
+  assert.equal(cleaned[1].numericValue, 8.34);
+  assert.equal(cleaned[2].resultText, 'A');
 });

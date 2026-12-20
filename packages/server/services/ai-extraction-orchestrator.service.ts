@@ -3,6 +3,7 @@ import {parseCardiacUltrasoundPage} from './cardiac-ultrasound-parser';
 import { parseDxaPage } from './bone-density-parser';
 import { createHash } from "node:crypto";
 import { isCurrentResultColumn, mappedOcrMeasurement, mappedOcrUnit, mappedOcrResultCells, splitOcrTableCells } from "./ocr-table-columns";
+import { isOcrTableQualitativeResult } from "./ocr-table-structure";
 import { canonicalMeasurementUnit, unitFromResultCell } from "./measurement-units.service";
 import { cleanIndicatorName } from "../utils/indicator-name";
 import { cleanOcrResult } from "../utils/ocr-result";
@@ -20,6 +21,7 @@ import {
   type AiExtractionUnit,
 } from "./ai-input-planner.service";
 import { getAiTaskSettings } from "./ai-settings.service";
+import { aiUpstreamFailureKinds } from "./ai-runtime.service";
 import {
   runVisionReview,
   type AiVisionReviewExecutor,
@@ -128,7 +130,14 @@ async function mapConcurrent<T, R>(
 }
 
 function errorDetails(error: unknown) {
+  const failure = error as { upstreamStatus?: unknown; upstreamFailureKind?: unknown; elapsedMs?: unknown } | null;
+  const upstreamStatus = failure?.upstreamStatus;
+  const kind = failure?.upstreamFailureKind;
+  const elapsedMs = failure?.elapsedMs;
   return {
+    ...(typeof upstreamStatus === "number" && Number.isInteger(upstreamStatus) && upstreamStatus >= 400 && upstreamStatus <= 599 ? { upstreamStatus } : {}),
+    ...(typeof kind === "string" && aiUpstreamFailureKinds.some(value => value === kind) ? { upstreamFailureKind: kind } : {}),
+    ...(typeof elapsedMs === "number" && Number.isFinite(elapsedMs) && elapsedMs >= 0 ? { elapsedMs } : {}),
     code: String(
       (error as { code?: string })?.code || "AI_EXTRACTION_FAILED",
     ).slice(0, 80),
@@ -837,32 +846,27 @@ function coordinateRect(value: unknown) {
   return {
     left: Math.min(...points.map((point) => point.x)),
     right: Math.max(...points.map((point) => point.x)),
+    top: Math.min(...points.map((point) => point.y)),
+    bottom: Math.max(...points.map((point) => point.y)),
   };
+}
+
+function verticalCoordinateOverlap(left: ReturnType<typeof coordinateRect>, right: ReturnType<typeof coordinateRect>) {
+  if (!left || !right) return 0;
+  const overlap = Math.min(left.bottom, right.bottom) - Math.max(left.top, right.top);
+  return overlap / Math.max(1, Math.min(left.bottom - left.top, right.bottom - right.top));
 }
 
 /**
  * 对列映射不可靠的表格行，只在 OCR 坐标能独立定位项目和值时补足证据校验：
- * 名称和值必须位于不同框，值框紧随名称右侧且是其右侧第一个数值框。
- * 后续数值可属于参考区间，因此不要求整行只有一个数值。
+ * 名称和结果必须位于不同框，结果格是名称右侧第一个数值或定性结果格。
+ * 后续相同文字可属于参考区间，因此不借用参考格。
  */
 function coordinateEvidenceForObservation(
   line: AiExtractionPlan["pages"][number]["lines"][number],
   item: AiObservation,
 ) {
   if (line.sourceCells.length < 2) return null;
-  if (line.projectHeaderCells && line.tableStructureUnsafe) {
-    // A missing/conflicting result cannot borrow the next numeric reference.
-    // Retain the existing typed unit/result transposition recovery: the printed
-    // result slot must contain ONLY a unit, and the unit slot one numeric value.
-    const resultIndex = line.projectHeaderCells.findIndex(cell => isCurrentResultColumn(cell.text));
-    const unitIndex = line.projectHeaderCells.findIndex(cell => cell.text === '单位');
-    const resultCell = line.sourceCells[resultIndex]?.text || '';
-    const unitCell = line.sourceCells[unitIndex]?.text || '';
-    const printedUnit = unitFromResultCell(resultCell);
-    if (!printedUnit || normalizedUnit(printedUnit) !== normalizedUnit(resultCell)
-      || !/^[↑↓]?\s*(?:<=|>=|[<>≤≥])?\s*[-+]?\d+(?:\.\d+)?\s*$/.test(unitCell)
-      || !observationResultInRegionMatches(unitCell, item)) return null;
-  }
   const names = [item.itemName, item.normalizedName || ""].filter(Boolean);
   const nameTerms = [
     ...names,
@@ -886,18 +890,38 @@ function coordinateEvidenceForObservation(
   const targetNumbers = item.numericValue !== null
     ? [item.numericValue]
     : evidenceNumbers(item.resultText);
-  if (targetNumbers.length !== 1) return null;
-  const target = targetNumbers[0];
-  const valueCells = cells.filter((cell) => cell.numbers.length === 1 && sameEvidenceNumber(cell.numbers[0], target));
-  if (valueCells.length !== 1) return null;
-  const valueCell = valueCells[0];
+  let valueCell: (typeof cells)[number] | undefined;
+  if (targetNumbers.length) {
+    if (targetNumbers.length !== 1) return null;
+    const valueCells = cells.filter((cell) => cell.numbers.length === 1 && sameEvidenceNumber(cell.numbers[0], targetNumbers[0]));
+    if (valueCells.length !== 1) return null;
+    valueCell = valueCells[0];
+  } else if (isOcrTableQualitativeResult(item.resultText)) {
+    const target = normalizedEvidenceText(item.resultText);
+    const valueCells = cells.filter((cell) => normalizedEvidenceText(cell.text) === target)
+      .sort((left, right) => left.rect.left - right.rect.left);
+    valueCell = valueCells.find(cell => cell.rect.left >= nameCell.rect.right
+      && verticalCoordinateOverlap(cell.rect, nameCell.rect) >= 0.2);
+  }
+  if (!valueCell) return null;
   if (observationFieldConfidenceIssue(line,item).fields.length) return null;
-  if ([nameCell, valueCell].some(cell => cell.confidence != null && cell.confidence < .65)) return null;
+  const sourceName = compactEvidence(nameCell.text);
+  const singleNameColumn = splitOcrTableCells(line.tableHeaderText || '').filter(cell =>
+    /(?:项目|名称|参数)/.test(cell) && !/(?:结果|单位|参考|实测|测量)/.test(cell)).length === 1;
+  const confidentlyMatchedName = names.some(name => {
+    const normalized = compactEvidence(name);
+    return sourceName === normalized
+      || (singleNameColumn && sourceName.length >= 2 && normalized.length >= 2
+        && (sourceName.includes(normalized) || normalized.includes(sourceName)));
+  });
+  if (nameCell.confidence != null && nameCell.confidence < (confidentlyMatchedName ? .60 : .65)) return null;
+  if (valueCell.confidence != null && valueCell.confidence < .65) return null;
   if (valueCell.rect.left < nameCell.rect.right) return null;
-  const firstNumericRight = cells
-    .filter((cell) => cell.numbers.length > 0 && cell.rect.left >= nameCell.rect.right)
+  const firstResultLikeRight = cells
+    .filter((cell) => cell.rect.left >= nameCell.rect.right
+      && (cell.numbers.length > 0 || isOcrTableQualitativeResult(cell.text)))
     .sort((left, right) => left.rect.left - right.rect.left)[0];
-  if (firstNumericRight !== valueCell) return null;
+  if (firstResultLikeRight !== valueCell) return null;
   const expectedComparator = resultComparator(item.resultText);
   if (expectedComparator && resultComparator(valueCell.text) !== expectedComparator) return null;
   return [nameCell.text, valueCell.text] as const;
@@ -955,9 +979,15 @@ function observationNameMatches(
     const measurement = mappedOcrMeasurement(line.text, line.tableHeaderText);
     const source = normalizedEvidenceText(cleanIndicatorName(measurement?.name || '', {tableOrdinal: true}).name);
     // In parallel groups even a one-character name difference can identify another item.
-    const matched = names.some(name => source === normalizedEvidenceText(name))
-      || line.dictionaryFacts.some(fact => [fact.displayName, fact.alias].some(alias =>
-        names.some(name => normalizedEvidenceText(alias) === normalizedEvidenceText(name))));
+    const nameColumns = splitOcrTableCells(line.tableHeaderText || '').filter(cell =>
+      /(?:项目|名称|参数)/.test(cell) && !/(?:结果|单位|参考|实测|测量)/.test(cell)).length;
+    const matched = names.some(name => {
+      const normalized = normalizedEvidenceText(name);
+      return source === normalized
+        || (nameColumns === 1 && source.length >= 2 && normalized.length >= 2
+          && (source.includes(normalized) || normalized.includes(source)));
+    }) || line.dictionaryFacts.some(fact => [fact.displayName, fact.alias].some(alias =>
+      names.some(name => normalizedEvidenceText(alias) === normalizedEvidenceText(name))));
     return { matched, names };
   }
   const sourceMatched = names.some((name) =>
@@ -1045,6 +1075,7 @@ function exactEvidenceForObservation(
           return [{
             pageNumber: page.pageNumber,
             quote,
+            sourceLineId: line.id,
             score,
             ...(coordinateMatched && !textResultMatched ? { coordinateVerified: true as const } : {}),
             ...(table ? { table } : {}),
@@ -1053,12 +1084,13 @@ function exactEvidenceForObservation(
     })
     .sort((left, right) => right.score - left.score);
   return uniqueBy(
-    matches.map(({ pageNumber, quote, coordinateVerified }) => ({
+    matches.map(({ pageNumber, quote, coordinateVerified, sourceLineId }) => ({
       pageNumber,
       quote,
+      sourceLineId,
       ...(coordinateVerified ? { coordinateVerified: true as const } : {}),
     })),
-    (entry) => `${entry.pageNumber}:${entry.quote}`,
+    (entry) => `${entry.pageNumber}:${entry.sourceLineId || entry.quote}`,
   );
 }
 
@@ -1175,7 +1207,11 @@ function validatedObservation(
   const page = plan.pages.find(
     (candidate) => candidate.pageNumber === firstEvidence?.pageNumber,
   );
-  const line = page?.lines.find(
+  const contextLine = page?.lines.find(
+    (candidate) => candidate.id === firstEvidence?.sourceLineId
+      && Boolean(candidate.sectionName || candidate.reportSectionName),
+  );
+  const line = contextLine || page?.lines.find(
     (candidate) => candidate.text === firstEvidence?.quote,
   );
   const inferredContext =
@@ -3117,13 +3153,23 @@ function withDeterministicFallback(
   });
   const additions = [...basicAdditions, ...vascular.additions];
   if (!additions.length && !cardiacFacts.length && observations.length === result.fields.observations.length)return result;
-  // Run after generic fallbacks so a source-checked cardiac fact also supersedes their partial names.
+  // A recognized cardiac grid is owned by its deterministic cell parser. AI
+  // observations from the same cells are superseded even if their labels differ.
+  const cardiacGridSourceIds=new Set(cardiacFacts.flatMap(fact=>fact.evidence.flatMap(source=>[
+    ...(source.table?.headerSourceLineIds || []),...(source.table?.rowSourceLineIds || []),
+  ])));
+  const cardiacGridQuotes=plan.pages.flatMap(page=>page.lines.filter(line=>
+    line.sourceLineIds.some(id=>cardiacGridSourceIds.has(id))).map(line=>compactEvidence(line.text)));
   const combined=[...observations,...additions];
   const retained=cardiacFacts.length?combined.filter(item=>{
-    if(item.examination?.examinedAt || item.examination?.sampledAt || item.examination?.issuedAt || item.examination?.timeText || /历史|既往|上次/.test(item.sectionName || '') || !item.evidence.some(e=>cardiacPages.has(e.pageNumber)))return true;
-    const annular=item.itemName.normalize('NFKC').replace(/\s/g,'').match(/^二尖瓣环室间隔(?:侧)?(?:组织速度)?([SEA])['′’]?(?:组织速度)?$/i);
-    const key=annular?`cardiac_mitral_annulus_septal_${annular[1].toLowerCase()}_velocity`:normalizeObservation({...item,id:'cardiac-supplement',reportId:plan.reportId,reportType:result.fields.reportType || 'other',hospitalName:null,performingDepartment:null,reportingDepartment:null}).canonicalKey;
-    return !cardiacFacts.some(fact=>fact.itemCode && fact.itemCode===key && fact.numericValue===item.numericValue && fact.unit===item.unit && (!item.method || item.method===fact.method) && (!item.examinationModality || item.examinationModality===fact.examinationModality) && fact.evidence.some(source=>item.evidence.some(e=>e.pageNumber===source.pageNumber)));
+    if(item.examination?.examinedAt || item.examination?.sampledAt || item.examination?.issuedAt || /历史|既往|上次/.test(item.sectionName || '') || !item.evidence.some(e=>cardiacPages.has(e.pageNumber)))return true;
+    const fromCardiacGrid=item.evidence.some(entry=>{
+      const ids=[...(entry.table?.headerSourceLineIds || []),...(entry.table?.rowSourceLineIds || [])];
+      if(ids.some(id=>cardiacGridSourceIds.has(id)))return true;
+      const quote=compactEvidence(entry.quote);
+      return Boolean(quote) && cardiacGridQuotes.some(source=>quote.includes(source) || source.includes(quote));
+    });
+    return !fromCardiacGrid;
   }):combined;
   const normalized = normalizeAiExtraction({
     ...result.fields,
