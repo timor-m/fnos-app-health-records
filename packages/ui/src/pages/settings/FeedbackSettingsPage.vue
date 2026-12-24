@@ -10,10 +10,12 @@ import { copyTextToClipboard } from "../../utils/clipboard";
 import { useScrollLock } from "../../composables/useScrollLock";
 import { request } from "../../utils/api";
 import { feedbackEnvironment, feedbackEnvironmentPayload, feedbackSnapshotDisplay, type FeedbackAbout, type FeedbackEnvironment } from "../../utils/feedback-environment";
-import { requestFeedback, feedbackStatus, feedbackStatusTone, feedbackHasUnseenUpdate, feedbackCategory, createFeedbackOperation, postFeedback, takeFeedbackDraft, type FeedbackDraft, type FeedbackTicket } from "../../utils/feedback-service";
+import { requestFeedback, feedbackStatus, feedbackStatusTone, feedbackHasUnseenUpdate, feedbackCategory, createFeedbackOperation, postFeedback, takeFeedbackDraft, type FeedbackDraft, type FeedbackTicket, type ReportFeedbackSource } from "../../utils/feedback-service";
 import { createUuid } from "../../utils/uuid";
 import { useToast } from "../../composables/useToast";
 
+const props=defineProps<{composeDraft?:FeedbackDraft}>();
+const emit=defineEmits<{close:[];progress:[number:string]}>();
 const app = useAppContext();
 const route = useRoute();
 type Feedback = { raw:FeedbackTicket; id:string; title:string; category:string; status:string; description:string; reply:string };
@@ -53,15 +55,15 @@ async function refreshDetail() {
 }
 let searchTimer:ReturnType<typeof setTimeout>;
 watch(query,()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{page.value=1;void loadList();},300);});
-onMounted(()=>void loadList());
-onBeforeUnmount(()=>{clearTimeout(searchTimer);++listSequence;++detailSequence;});
+onMounted(()=>{if(!props.composeDraft)void loadList();});
+onBeforeUnmount(()=>{++reportDraftGeneration;clearTimeout(searchTimer);++listSequence;++detailSequence;});
 const screen = ref<"list" | "detail">("list");
 const modal = ref<"form" | "success" | null>(null);
 const modalPanel = ref<HTMLElement | null>(null);
 let trigger: HTMLElement | null = null;
 useScrollLock(computed(() => modal.value !== null));
-onDeactivated(() => { modal.value = null; editingImage.value = false; });
-function closeModal() { if(submitting.value) return; editingImage.value = false; modal.value = null; void nextTick(() => trigger?.focus()); }
+onDeactivated(() => { modal.value = null; editingImage.value = false; clearReportDraft(); });
+function closeModal() { if(submitting.value) return; editingImage.value = false; modal.value = null; void nextTick(() => trigger?.focus()); if(props.composeDraft)emit('close'); }
 function modalKeydown(event: KeyboardEvent) {
   if (editingImage.value) return;
   if (event.key === "Escape") { event.preventDefault(); closeModal(); return; }
@@ -74,6 +76,7 @@ function modalKeydown(event: KeyboardEvent) {
 }
 const selected = ref<Feedback | null>(null);
 watch(() => route?.query.feedback, async number => {
+  if(props.composeDraft)return;
   if (typeof number !== 'string' || !/^(?:[BSO]\d{4,20}|FB-\d{4}-\d{6,20})$/.test(number)) return;
   try {
     const result = await requestFeedback<FeedbackTicket>('tickets/'+number+'?eventPage=1&eventPageSize=10');
@@ -82,6 +85,13 @@ watch(() => route?.query.feedback, async number => {
   } catch (cause) { detailError.value=cause instanceof Error ? cause.message : '反馈详情加载失败';toast.show(detailError.value); }
 }, { immediate: true });
 const attachments = ref<File[]>([]);
+const reportFeedback = ref(false);
+const reportSource = ref<ReportFeedbackSource|null>(null);
+const reportPagesBusy=ref(false);
+let reportDraftGeneration=0;
+function clearReportDraft(){if(reportFeedback.value){++reportDraftGeneration;attachments.value=[];title.value='';description.value='';steps.value='';reportFeedback.value=false;reportSource.value=null;}if(incomingDraft.value?.category==='problem')incomingDraft.value=null;}
+watch(()=>app.selectedMemberId?.value,()=>{clearReportDraft();});
+watch(()=>app.session?.value?.authenticated,value=>{if(!value)clearReportDraft();});
 const messageAttachments = ref<File[]>([]);
 const editingImage = ref(false);
 watch(()=>selected.value?.id,()=>{messageAttachments.value=[];message.value='';});
@@ -133,17 +143,19 @@ function openForm() {
 }
 function fillIncomingDraft() {
   if (!incomingDraft.value || submitting.value) return;
-  category.value = '其他反馈';
+  category.value = incomingDraft.value.category === 'problem' ? '使用问题' : '其他反馈';
+  reportFeedback.value = incomingDraft.value.category === 'problem';
+  reportSource.value = incomingDraft.value.category === 'problem' ? incomingDraft.value.reportSource || null : null;
   title.value = incomingDraft.value.title;
   description.value = incomingDraft.value.description;
   steps.value = '';
-  attachments.value = [];
+  attachments.value = incomingDraft.value.category === 'problem' ? [...incomingDraft.value.attachments] : [];
   operation.clear('submit');
   incomingDraft.value = null;
   error.value = '';
 }
 function openIncomingDraft() {
-  if (route?.path !== '/me/feedback' || route.query.compose !== 'indicator' || submitting.value) return;
+  if (props.composeDraft || route?.path !== '/me/feedback' || !['indicator','report'].includes(String(route.query.compose)) || submitting.value) return;
   const draft = takeFeedbackDraft();
   if (!draft) return;
   incomingDraft.value = draft;
@@ -152,19 +164,22 @@ function openIncomingDraft() {
   openForm();
 }
 watch(() => [route?.path, route?.query.compose, submitting.value], openIncomingDraft, {immediate:true});
-function viewSubmitted() { closeModal(); screen.value = "detail"; void loadDetail(); }
+watch(()=>props.composeDraft,draft=>{if(draft){incomingDraft.value=draft;fillIncomingDraft();openForm();}},{immediate:true});
+function viewSubmitted() { if(props.composeDraft&&selected.value){emit('progress',selected.value.id);return;} closeModal(); screen.value = "detail"; void loadDetail(); }
 async function submit() {
-  if(environmentLoading.value || submitting.value) return;
+  if(environmentLoading.value || submitting.value || editingImage.value || reportPagesBusy.value) return;
   if(!title.value.trim() || !description.value.trim()) {error.value='请填写问题标题和详细描述';return;}
+  const reportSubmission=reportFeedback.value,generation=reportDraftGeneration;
   submitting.value=true;error.value='';
   try {
     const ids=await uploadAttachments(attachments.value);
+    if(reportSubmission&&generation!==reportDraftGeneration)return;
     const kind=category.value==='使用问题'?'problem':category.value==='功能建议'?'suggestion':'other';
     const body={category:kind,title:title.value.trim(),description:description.value.trim(),...(kind==='problem'?{reproductionSteps:steps.value.trim()}:{}),attachmentIds:ids,environment:environmentPayload.value};
     const result=await postFeedback<{number:string;status:string;version:number;createdAt:string}>('tickets',body,operation.key('submit',JSON.stringify(body)));
     const created={number:result.number,title:body.title,description:body.description,category:kind,status:result.status,version:result.version,createdAt:result.createdAt,updatedAt:result.createdAt,fixedVersion:null};selected.value=present(created);remember(created);
     title.value='';description.value='';steps.value='';
-    attachments.value=[];operation.clear('submit');eventPage.value=1;modal.value='success';page.value=1;query.value='';void loadList();
+    attachments.value=[];reportFeedback.value=false;reportSource.value=null;operation.clear('submit');eventPage.value=1;modal.value='success';page.value=1;query.value='';if(!props.composeDraft)void loadList();
   } catch(e) {error.value=e instanceof Error?e.message:'提交失败，请重试';if((e as {status?:number})?.status===410) {for(const image of attachments.value)uploaded.delete(image);operation.clear('submit');}}
   finally {submitting.value=false;}
 }
@@ -213,7 +228,8 @@ function progressActor(actorType: string) {
 </script>
 
 <template>
-  <section class="settings-page feedback-page">
+  <section :class="composeDraft ? 'feedback-composer-host' : 'settings-page feedback-page'">
+    <template v-if="!composeDraft">
     <SubPageHeader title="反馈与进度" description="让每一个问题都有后续" />
 
     <template v-if="screen === 'list'">
@@ -265,19 +281,20 @@ function progressActor(actorType: string) {
         <footer><span>请通过反馈编号跟进问题；如需紧急了解处理进展，可在 QQ 群发送此编号进行跟进。</span><button class="feedback-secondary" @click="copyNumber"><Copy :size="15" />复制编号</button></footer>
       </section>
     </template>
+    </template>
     <Teleport to="body">
       <div v-if="modal" :inert="editingImage ? true : undefined" class="sheet-backdrop feedback-overlay" @click.self="closeModal" @keydown="modalKeydown">
         <section ref="modalPanel" class="sheet-panel feedback-modal" role="dialog" aria-modal="true" aria-labelledby="feedback-modal-title" tabindex="-1">
           <span class="sheet-grabber" aria-hidden="true"></span>
           <header class="modal-heading"><div><h3 id="feedback-modal-title">{{ modal === 'form' ? '提交反馈' : '提交成功' }}</h3><p>{{ modal === 'form' ? '描述问题，让我们更好地了解你的想法' : '请保存反馈编号，便于后续跟进' }}</p></div><button class="modal-close" aria-label="关闭反馈弹窗" @click="closeModal"><X :size="20" /></button></header>
       <form v-if="modal === 'form'" class="feedback-form" @submit.prevent="submit">
-        <p v-if="incomingDraft" class="feedback-error" role="status">已保留当前未提交的反馈，另有一份指标申请待填写。<button type="button" :disabled="submitting" @click="fillIncomingDraft">替换当前草稿为指标申请</button></p>
+        <p v-if="incomingDraft" class="feedback-error" role="status">已保留当前未提交的反馈，另有一份{{ incomingDraft.category === 'problem' ? '报告反馈' : '指标申请' }}待填写。<button type="button" :disabled="submitting" @click="fillIncomingDraft">{{ incomingDraft.category === 'problem' ? '替换当前草稿为报告反馈' : '替换当前草稿为指标申请' }}</button></p>
         <div class="feedback-form-body">
         <fieldset class="feedback-fields" :disabled="submitting">
         <fieldset><legend>反馈类型</legend><div class="type-options"><button v-for="kind in feedbackTypes" :key="kind.label" type="button" :aria-pressed="category === kind.label" @click="category = kind.label"><component :is="kind.icon" :size="15" aria-hidden="true" /><span>{{ kind.label }}</span></button></div></fieldset>
         <label>问题标题 <span class="required">*</span><input v-model="title" maxlength="80" required placeholder="用一句话概括问题或建议" /></label>
-        <label>详细描述 <span class="required">*</span><textarea v-model="description" rows="4" maxlength="3000" required placeholder="具体遇到了什么？期望是什么？请勿填写健康报告、检查结果或账号密钥。" /></label>
-        <FeedbackAttachmentPicker v-model="attachments" :disabled="submitting" @editing="editingImage = $event" />
+        <label>详细描述 <span class="required">*</span><textarea v-model="description" :rows="reportFeedback ? 9 : 4" maxlength="3000" required placeholder="具体遇到了什么？期望是什么？请勿填写健康报告、检查结果或账号密钥。" /></label>
+        <FeedbackAttachmentPicker v-model="attachments" :report-source="reportSource || undefined" :auto-attach-report="!!composeDraft" @busy="reportPagesBusy=$event" :disabled="submitting" @editing="editingImage = $event" />
         <details v-if="category === '使用问题'" class="environment-preview"><summary>复现步骤 <span>选填</span></summary><label><span class="optional">描述操作顺序</span><textarea v-model="steps" rows="2" maxlength="2000" placeholder="例如：打开哪个页面，进行了什么操作……" /></label></details>
         <details class="environment-info" aria-label="随反馈附带的信息" :aria-busy="environmentLoading">
           <summary>随反馈附带的信息<span class="environment-subtitle">附带版本与运行环境，便于定位问题，不包含健康档案、账号或密钥。</span></summary>
@@ -289,7 +306,7 @@ function progressActor(actorType: string) {
         <p v-if="error" role="alert">{{ error }}</p>
         </fieldset>
         </div>
-        <footer class="modal-footer"><span>提交前请确认附件已遮挡隐私信息</span><div class="modal-actions"><button type="button" class="feedback-secondary" @click="closeModal">取消</button><button type="submit" class="feedback-primary" :disabled="environmentLoading || submitting">{{ submitting ? '正在提交…' : '提交反馈' }}<ChevronRight :size="16" /></button></div></footer>
+        <footer class="modal-footer"><span>提交前请确认附件已遮挡隐私信息</span><div class="modal-actions"><button type="button" class="feedback-secondary" @click="closeModal">取消</button><button type="submit" class="feedback-primary" :disabled="environmentLoading || submitting || editingImage || reportPagesBusy">{{ submitting ? '正在提交…' : '提交反馈' }}<ChevronRight :size="16" /></button></div></footer>
       </form>
       <section v-else-if="selected" class="success-card">
         <div class="success-icon"><Check :size="28" /></div><h3>反馈已提交</h3><p>可以凭此编号在群里询问或跟进。</p>
@@ -303,6 +320,7 @@ function progressActor(actorType: string) {
 </template>
 
 <style scoped>
+.feedback-composer-host { display: contents; }
 .feedback-page { gap: 18px; min-width: 0; max-width: 100%; }
 .feedback-fields { display:grid; gap:14px; min-width:0; }
 .feedback-detail textarea { width:100%; box-sizing:border-box; margin:12px 0; padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--surface); color:var(--ink); }

@@ -1,3 +1,6 @@
+import { listBackupNotifications, updateBackupNotification } from './backup-notifications.service';
+import { acquireBackupOperation, backupOperationActive } from '../utils/backup-state';
+import { automaticBackupCatalog, resolveAutomaticBackup, forgetAutomaticBackup } from './backup-destination.service';
 import {memberNotesVersion} from './member-notes';
 import {reportTypes} from '../../shared/health-categories';
 import { getOriginalNarrativeSourceStatus } from './report-original-narrative-refresh.service';
@@ -6390,7 +6393,7 @@ export function listAppNotifications(user: RequestUser, memberId?: string) {
   `,
     )
     .all(user.id, memberId || null, memberId || null);
-  return [...reportNotifications, ...listFeedbackNotifications(user)].sort((a, b) =>
+  return [...reportNotifications, ...listFeedbackNotifications(user), ...listBackupNotifications(user)].sort((a, b) =>
     Number(b.status === 'unread') - Number(a.status === 'unread') || String(b.createdAt).localeCompare(String(a.createdAt)));
 }
 
@@ -6401,6 +6404,7 @@ export function updateAppNotificationStatus(
 ) {
   if (!["unread", "read", "archived"].includes(status))
     throw createError({ statusCode: 400, statusMessage: "通知状态无效" });
+  if (notificationId.startsWith('backup_notice_')) return updateBackupNotification(user, notificationId, status);
   if (notificationId.startsWith('feedback_notice_')) return updateFeedbackNotification(user, notificationId, status);
   const notification = getDatabase()
     .prepare("SELECT member_id AS memberId FROM app_notifications WHERE id = ?")
@@ -6541,6 +6545,7 @@ function decodeAuditCursor(value?: string): AuditCursor | null {
 }
 
 const auditActionTitles: Record<string, string> = {
+  "candidate.review": "审核候选指标",
   "report.upload": "上传报告",
   "report.confirm_ready": "确认归档报告",
   "report.trash": "移入回收站",
@@ -6561,6 +6566,7 @@ const auditActionTitles: Record<string, string> = {
   "member.permission.update": "更新成员授权",
   "member.permission.remove": "移除成员授权",
   "backup.create": "创建完整备份",
+  "backup.schedule": "修改自动备份计划",
   "report.note.create": "添加补充记录",
   "report.note.update": "编辑补充记录",
   "report.note.delete": "删除补充记录",
@@ -7448,7 +7454,7 @@ export type BackupSummary = {
   reportCount: number;
   memberCount: number;
   includes: string[];
-  reason: "manual" | "pre_restore";
+  reason: "manual" | "pre_restore" | "scheduled";
   fileCount?: number;
 };
 
@@ -7468,7 +7474,7 @@ type BackupManifest = {
   schemaVersion?: number;
   appliedSchemaVersion?: number;
   createdAt?: string;
-  reason?: "manual" | "pre_restore";
+  reason?: "manual" | "pre_restore" | "scheduled";
   storageLayout?: {
     database?: string;
     directories?: string[];
@@ -7556,17 +7562,9 @@ function backupStagingBaseDirectory() {
 
 function createBackupStagingDirectory() {
   const base = backupStagingBaseDirectory();
-  // 上次异常中断可能遗留暂存目录，先清理避免占用存储空间
-  try {
-    for (const name of readdirSync(base)) {
-      if (name.startsWith(".staging-")) {
-        rmSync(join(base, name), { recursive: true, force: true });
-      }
-    }
-  } catch {
-    // 清理失败不影响本次备份
-  }
-  return mkdtempSync(join(base, ".staging-"));
+  const staging = mkdtempSync(join(base, ".staging-"));
+  chmodSync(staging, 0o700);
+  return staging;
 }
 
 function asBackupCreateError(step: string, cause: unknown): Error {
@@ -7588,6 +7586,8 @@ function assertSafeBackupId(id: string) {
 
 function backupArchivePath(id: string) {
   assertSafeBackupId(id);
+  const automatic = resolveAutomaticBackup(id);
+  if (automatic) return automatic.path;
   const directory = backupDirectory();
   const metadata = readBackupMetadata(backupMetadataPath(id));
   if (metadata?.filename) {
@@ -7599,6 +7599,8 @@ function backupArchivePath(id: string) {
 
 function backupMetadataPath(id: string) {
   assertSafeBackupId(id);
+  const automatic = automaticBackupCatalog().find(item => item.id === id);
+  if (automatic) return join(resolveAutomaticBackup(id)!.destination.directory, `${id}.metadata.json`);
   return join(backupDirectory(), `${id}.metadata.json`);
 }
 
@@ -7636,7 +7638,7 @@ function safeStorageTarget(relativePath: string) {
   return target;
 }
 
-function copyDirectoryForBackup(
+export function copyDirectoryForBackup(
   stagingRoot: string,
   directoryName: (typeof backupIncludedDirectories)[number],
 ) {
@@ -7702,7 +7704,7 @@ function sha256File(path: string) {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
-function createBackupFileManifest(stagingRoot: string): BackupManifestFile[] {
+export function createBackupFileManifest(stagingRoot: string): BackupManifestFile[] {
   return listFilesForChecksum(stagingRoot).map((path) => {
     const absolutePath = join(stagingRoot, path);
     return {
@@ -7728,8 +7730,11 @@ function sealBackupStagingPermissions(stagingRoot: string) {
   if (existsSync(manifest)) chmodSync(manifest, 0o600);
 }
 
-function createTarArchive(sourceDirectory: string, archivePath: string) {
+export function createTarArchive(sourceDirectory: string, archivePath: string) {
   sealBackupStagingPermissions(sourceDirectory);
+  // Keep even partially written archives private from their first byte.
+  writeFileSync(archivePath, "", { flag: "wx", mode: 0o600 });
+  chmodSync(archivePath, 0o600);
   execFileSync("tar", ["-czf", archivePath, "-C", sourceDirectory, "."], {
     stdio: "pipe",
   });
@@ -7776,7 +7781,12 @@ function countBackupSourceRows() {
   return { reportCount: reports.count, memberCount: members.count };
 }
 
-export function createFullBackup(
+export function createFullBackup(user: RequestUser, reason: "manual" | "pre_restore" = "manual"): CreatedBackup {
+  const operation = acquireBackupOperation();
+  try { return createFullBackupUnlocked(user, reason); } finally { operation.release(); }
+}
+
+function createFullBackupUnlocked(
   user: RequestUser,
   reason: "manual" | "pre_restore" = "manual",
 ): CreatedBackup {
@@ -7942,6 +7952,12 @@ export function listBackups(user: RequestUser): BackupSummary[] {
     });
   }
 
+  for (const entry of automaticBackupCatalog()) {
+    try {
+      const item = resolveAutomaticBackup(entry.id);
+      if (item) { const {path: _path,destination: _destination,owner: _owner,planId: _planId,verified: _verified,...safe}=item; results.set(item.id,{...safe,sizeBytes:statSync(item.path).size}); }
+    } catch { /* Unavailable disks are reported by schedule status; do not hide other backups. */ }
+  }
   return [...results.values()].sort((a, b) =>
     b.createdAt.localeCompare(a.createdAt),
   );
@@ -7976,6 +7992,7 @@ export function deleteBackup(user: RequestUser, id: string) {
   const metadataPath = backupMetadataPath(id);
   rmSync(backup.path, { force: true });
   rmSync(metadataPath, { force: true });
+  forgetAutomaticBackup(id);
   getDatabase()
     .prepare(
       `
@@ -8237,7 +8254,7 @@ function validateExtractedBackup(extractRoot: string): BackupValidationResult {
   return result;
 }
 
-function ensureBackupValidationPassed(result: BackupValidationResult) {
+export function ensureBackupValidationPassed(result: BackupValidationResult) {
   if (result.valid) return;
   throw createError({
     statusCode: 400,
@@ -8247,7 +8264,7 @@ function ensureBackupValidationPassed(result: BackupValidationResult) {
   });
 }
 
-function validateBackupArchivePath(
+export function validateBackupArchivePath(
   archivePath: string,
 ): BackupValidationResult {
   if (!existsSync(archivePath)) {
@@ -8479,7 +8496,7 @@ function restoreBackupFromArchive(user:RequestUser,archivePath:string,backupId:s
  if(!plan || plan.actorId!==user.id || plan.expires<Date.now() || plan.deployment!==getDeploymentIdentity().identityDomain || plan.digest!==sha256File(archivePath) || plan.accountFingerprint!==restoreAccountFingerprint())
  throw createError({statusCode:409,statusMessage:'恢复预检已失效，请重新预检并确认',data:{code:'RESTORE_PLAN_EXPIRED'}});
  const runnerStatus=getJobRunnerStatus();
- if(runnerStatus.busy || isStorageMaintenanceActive() || isStorageNormalizationActive() || isStorageExportActive() || activeStorageRequests()>1)
+ if(backupOperationActive() || runnerStatus.busy || isStorageMaintenanceActive() || isStorageNormalizationActive() || isStorageExportActive() || activeStorageRequests()>1)
  throw createError({statusCode:409,statusMessage:'仍有请求或后台任务正在执行，请稍后重试恢复'});
  const root=mkdtempSync(join(backupStagingBaseDirectory(),'.restore-'));
  const rollbackRoot=mkdtempSync(join(backupStagingBaseDirectory(),'.rollback-'));
@@ -8504,6 +8521,7 @@ function restoreBackupFromArchive(user:RequestUser,archivePath:string,backupId:s
   getDatabase();
   const db=getDatabase();
   if((db.prepare('PRAGMA integrity_check').get() as {integrity_check:string}).integrity_check!=='ok' || db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('恢复完整性校验失败');
+  getDatabase().prepare("DELETE FROM app_settings WHERE setting_key LIKE 'backup.%'").run();
   insertRestoreAudit(identityRebind.userId,backupId,safetyBackup.id);
   clearStorageDirectory(join(getAppConfig().storageDir,'upload-staging'));
   mkdirSync(join(getAppConfig().storageDir,'upload-staging'),{recursive:true,mode:0o700});
@@ -8542,4 +8560,74 @@ export function restoreUploadedBackup(user: RequestUser, archivePath: string,tok
       ? validation.manifest.id
       : createId("backup");
   return restoreBackupFromArchive(user, archivePath, manifestId,token);
+}
+
+
+/** Main-thread SQLite snapshot; caller has drained writers and holds the snapshot barrier. */
+export function prepareBackgroundBackup(reason: BackupSummary['reason'], directory: string, destination?: import('./backup-destination.service').BackupDestination) {
+  const config=getAppConfig();
+  const id=createId('backup');
+  const createdAt=new Date().toISOString();
+  const filename=`${config.appName}-backup-${timestampForFilename(new Date(createdAt))}-${id.slice(-8)}.tar.gz`;
+  const stagingRoot=createBackupStagingDirectory();
+  try {
+    mkdirSync(join(stagingRoot,'db'),{recursive:true,mode:0o700});
+    copyDatabaseSnapshot(join(stagingRoot,'db','health-records.sqlite'));
+    const status=getDatabaseStatus();
+    const counts=countBackupSourceRows();
+    const sourceInfo=statSync(config.storageDir);
+    return {stagingRoot,directory,destination,sourceDevice:sourceInfo.dev,sourceInode:sourceInfo.ino,id,filename,createdAt,storageDir:config.storageDir,
+      appName:config.appName,appTitle:config.appTitle,appVersion:config.appVersion,
+      schemaVersion:status.appliedSchemaVersion || status.schemaVersion,counts,reason,identity:getDeploymentIdentity()};
+  } catch(cause) { rmSync(stagingRoot,{recursive:true,force:true});throw asBackupCreateError('生成数据库快照',cause); }
+}
+export type BackgroundBackupSnapshot = ReturnType<typeof prepareBackgroundBackup>;
+
+/** Worker-only filesystem work. The main process releases the barrier after copied(). */
+export function buildBackgroundBackup(snapshot: BackgroundBackupSnapshot, copied:()=>void, phase:(value:string)=>void): CreatedBackup {
+  const {stagingRoot,id,filename,createdAt,appVersion,schemaVersion,counts,reason}=snapshot;
+  const archivePath=join(snapshot.directory,filename);
+  const temporary=join(snapshot.directory,`.${id}.partial`);
+  try {
+    phase('copying');
+    const source=statSync(snapshot.storageDir);
+    if(source.dev!==snapshot.sourceDevice || source.ino!==snapshot.sourceInode) throw Object.assign(new Error('ENOENT'),{code:'ENOENT'});
+    for(const directory of backupIncludedDirectories) copyDirectoryForBackup(stagingRoot,directory);
+    const after=statSync(snapshot.storageDir);
+    if(after.dev!==snapshot.sourceDevice || after.ino!==snapshot.sourceInode) throw Object.assign(new Error('ENOENT'),{code:'ENOENT'});
+    assertBackgroundBackupOriginals(stagingRoot);
+    copied();
+    phase('checksumming');
+    const files=createBackupFileManifest(stagingRoot);
+    writeFileSync(join(stagingRoot,'manifest.json'),JSON.stringify({formatVersion:backupFormatVersion,
+      identity:snapshot.identity,id,appName:snapshot.appName,appTitle:snapshot.appTitle,appVersion,schemaVersion,
+      createdAt,reason,counts,storageLayout:{database:'db/health-records.sqlite',directories:[...backupIncludedDirectories]},files}),{mode:0o600});
+    phase('compressing');
+    if(snapshot.destination) {
+      const target=statSync(snapshot.destination.root);
+      if(target.dev!==snapshot.destination.device || target.ino!==snapshot.destination.inode
+        || readFileSync(join(snapshot.destination.directory,'.backup-destination'),'utf8')!==snapshot.destination.token)
+        throw Object.assign(new Error('ENOENT'),{code:'ENOENT'});
+    }
+    createTarArchive(stagingRoot,temporary);
+    phase('verifying');ensureBackupValidationPassed(validateBackupArchivePath(temporary));
+    // Keep a completed archive unpublished until its durable task record is ready.
+    return {id,filename,createdAt,appVersion,schemaVersion,...counts,reason,
+      includes:['数据库','报告原件','分页/缩略图','运行配置','AI 密钥'],fileCount:files.length,
+      sizeBytes:statSync(temporary).size,path:archivePath};
+  } finally { try {rmSync(stagingRoot,{recursive:true,force:true});} catch { /* owned task cleanup on restart */ } }
+}
+
+function assertBackgroundBackupOriginals(root:string) {
+  const db=new DatabaseSync(join(root,'db','health-records.sqlite'),{readOnly:true});
+  try {
+    const paths=db.prepare('SELECT storage_path AS path FROM report_pages').all();
+    if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='report_note_assets'").get())
+      paths.push(...db.prepare('SELECT a.storage_path AS path FROM report_note_assets a JOIN report_notes n ON n.id=a.note_id WHERE n.deleted_at IS NULL').all());
+    for(const row of paths) {
+      const path=String(row.path);
+      if(!assertSafeArchiveRelativePath(path) || !/^(reports|report-notes)\//.test(path) || !lstatSync(join(root,path)).isFile())
+        throw Object.assign(new Error('ENOENT'),{code:'ENOENT'});
+    }
+  } finally {db.close();}
 }

@@ -22,6 +22,7 @@ export type ImageViewerPage = {
 
 const props = defineProps<{
   pages: ImageViewerPage[];
+  embedded?: boolean;
   startIndex?: number;
   ocrDetail?: OcrPageDetail | null;
   highlightLineIds?: string[];
@@ -415,7 +416,7 @@ function handleViewerKeydown(event: KeyboardEvent) {
 
 // 在首帧渲染前准备目标页和方向，避免先显示默认方向再触发旋转动画。
 prepareViewerPage(Math.min(Math.max(props.startIndex || 0, 0), Math.max(props.pages.length - 1, 0)));
-useScrollLock(computed(() => true));
+useScrollLock(computed(() => !props.embedded));
 
 onMounted(async () => {
   window.addEventListener("keydown", handleViewerKeydown);
@@ -439,7 +440,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="original-viewer" :class="{ immersive: viewerImmersive }" role="dialog" aria-modal="true" @click.self="emit('close')">
+  <div class="original-viewer" :class="{ immersive: viewerImmersive, 'is-embedded': embedded }" :role="embedded ? 'region' : 'dialog'" :aria-modal="embedded ? undefined : true" @click.self="emit('close')">
     <header class="original-viewer-header">
       <div>
         <strong>{{ viewerPage?.label || "查看图片" }}</strong>
@@ -473,7 +474,7 @@ onBeforeUnmount(() => {
         </button>
         <button type="button" title="下载" @click="downloadViewerPage"><Download :size="18" /></button>
       </div>
-      <button class="viewer-close-button" type="button" title="关闭" @click="emit('close')"><X :size="20" /></button>
+      <button v-if="!embedded" class="viewer-close-button" type="button" title="关闭" @click="emit('close')"><X :size="20" /></button>
     </header>
     <main class="original-viewer-stage">
       <button v-if="pages.length > 1" class="viewer-nav-button viewer-nav-button--prev" type="button" title="上一页" @click="moveViewer(-1)">

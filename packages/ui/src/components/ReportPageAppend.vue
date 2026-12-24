@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import QuickCamera from "../components/QuickCamera.vue";
+import { useCameraPicker } from "../composables/useCameraPicker";
 import { createUuid as createRequestKey } from "../utils/uuid";
 import {
   computed,
@@ -87,6 +89,10 @@ const app = useAppContext(),
   localFiles = ref<File[]>([]),
   selected = ref<Array<{ id: string; rotation: number }>>([]),
   percent = ref<Record<string, number>>({});
+const cameraPicker = useCameraPicker(
+  () => JSON.stringify([props.reportId, app.selectedMemberId?.value, app.session.value?.id, open.value, props.busy]),
+  addFiles
+);
 const drawer = ref<HTMLElement>();
 const trigger = ref<HTMLButtonElement>();
 useScrollLock(open);
@@ -97,6 +103,14 @@ watch(open, async (value) => {
 });
 function drawerKeydown(event: KeyboardEvent) {
   if (!open.value) return;
+  if (cameraPicker.cameraOpen.value) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      cameraPicker.close();
+    }
+    return;
+  }
   if (event.key === "Escape") {
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -398,7 +412,8 @@ function addFiles(incoming: File[]) {
   localFiles.value = next;
   error.value = "";
 }
-function picked(event: Event) {
+async function picked(event: Event) {
+  if(await cameraPicker.pick(event))return;
   const input = event.target as HTMLInputElement;
   addFiles(Array.from(input.files || []));
   input.value = "";
@@ -566,6 +581,7 @@ async function importNas() {
       报告正在处理中，完成后可补充。
     </p>
     <Teleport to="body">
+      <QuickCamera v-if="cameraPicker.cameraOpen.value" staged @close="cameraPicker.close" @confirm="cameraPicker.confirm" />
       <div
         v-if="open"
         class="sheet-backdrop append-backdrop"
@@ -631,6 +647,8 @@ async function importNas() {
                       :disabled="working"
                       accept="image/*"
                       capture="environment"
+                      @click="cameraPicker.click"
+                      @cancel="cameraPicker.cancel"
                       :aria-label="props.label ? '拍摄附件照片' : '拍摄补充报告照片'"
                       @change="picked"
                     />

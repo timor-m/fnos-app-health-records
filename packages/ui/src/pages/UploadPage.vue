@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { classifyPhoto } from '../utils/classify-photo';
+import type { PhotoPreview } from '../../../shared/measurement-photo';
+import MeasurementPhotoImport from '../components/MeasurementPhotoImport.vue';
+import QuickCamera from "../components/QuickCamera.vue";
+import { useCameraPicker } from "../composables/useCameraPicker";
 import {isHealthRecordKind} from '../utils/health-record-navigation';
 import {vaccinationReturnTo} from '../utils/vaccination';
 import { createUuid as createItemId } from "../utils/uuid";
@@ -24,6 +29,7 @@ import {
 } from "../utils/processing-job-batches";
 
 type QueueItem = {
+  preview?: PhotoPreview;
   id: string;
   file: File;
   previewUrl: string;
@@ -65,6 +71,12 @@ type SelectedLocalFile = { rootId: string; path: string; name: string; size: num
 
 const app = useAppContext();
 const route = useRoute();
+const classifying = ref(false);
+const measurementPanel = ref<InstanceType<typeof MeasurementPhotoImport>>();
+const cameraPicker = useCameraPicker(
+  () => JSON.stringify([app.selectedMemberId.value, app.selectedMember.value?.permission, app.session.value?.id, route.fullPath]),
+  addFiles
+);
 const router = useRouter();
 const entryMemberId = ref('');
 const hasEntryContext = computed(() => ['processId','relatedKind','relatedId','reminderId']
@@ -76,13 +88,14 @@ watch(() => JSON.stringify([route.path,route.query]), () => {
 const contextMismatch = computed(() => hasEntryContext.value && Boolean(entryMemberId.value)
   && entryMemberId.value !== app.selectedMemberId.value);
 const uploadContext = computed<HealthUploadContext>(() => {
-  if (route.path !== '/upload' || contextMismatch.value) return {};
   const context: HealthUploadContext = {};
+  if (route.path !== '/upload' || contextMismatch.value) return context;
   if(isHealthRecordKind(route.query.relatedKind)&&typeof route.query.relatedId==='string')context.relatedRecord={kind:route.query.relatedKind,id:route.query.relatedId};
   for (const key of ['processId','reminderId'] as const)
     if (typeof route.query[key] === 'string') context[key] = route.query[key];
   return context;
 });
+
 const recordsDestination = computed(() => !contextMismatch.value && route.path === '/upload'
   ? vaccinationReturnTo(route.query.returnTo) : '/events');
 const recordsActionLabel = computed(() => recordsDestination.value.startsWith('/health-processes/') ? '返回健康历程' : '查看记录');
@@ -99,6 +112,10 @@ function recordUploaded(uploaded: UploadResult, memberId: string) {
 }
 const toast = useToast();
 const items = ref<QueueItem[]>([]);
+// Signed previews belong to the original member and login only.
+watch(() => [app.selectedMemberId.value, app.session.value?.id], () => {
+  for (const item of items.value) item.preview = undefined;
+}, { flush: 'sync' });
 const uploadList = ref<HTMLElement | null>(null);
 const sortId = ref('');
 const selectedUploadId = ref('');
@@ -120,7 +137,7 @@ function finishUploadSort(cancel = false) {
   if (pointer && uploadList.value?.hasPointerCapture(pointer.id)) uploadList.value.releasePointerCapture(pointer.id);
 }
 function pressUploadItem(event: PointerEvent, id: string) {
-  if (event.button !== 0 || uploading.value || items.value.length < 2 || (event.target as HTMLElement).closest('.upload-page-actions, input, select, textarea')) return;
+  if (event.button !== 0 || uploading.value || items.value.length < 2 || (event.target as HTMLElement).closest('.upload-page-actions, .change-kind, input, select, textarea')) return;
   finishUploadSort();
   sortPointer = { id: event.pointerId, itemId: id, pointerType: event.pointerType, x: event.clientX, y: event.clientY, original: [...items.value] };
   sortTimer = setTimeout(beginUploadSort, 380);
@@ -446,8 +463,29 @@ async function handleFnosAuthorizationCallback() {
   }
 }
 
-function addFiles(files: File[]) {
+function addReport(file: File, preview?: PhotoPreview) {
+  if (items.value.some(item => preview?.digest ? item.preview?.digest === preview.digest :
+      item.file.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified)) {
+    error.value = '已跳过重复的报告文件';
+    return;
+  }
+  items.value.push({ id: createItemId(), file, preview,
+    previewUrl: canPreview(file) ? URL.createObjectURL(file) : "", rotation: 0 });
+}
+async function toMeasurement(index: number) {
+  const item = items.value[index];
+  const panel = measurementPanel.value;
+  if (!panel || panel.busy || classifying.value || uploading.value || !item) return;
+  remove(index);
+  await panel.append([item.file], item.preview);
+}
+
+async function addFiles(files: File[]) {
   error.value = "";
+  if (contextMismatch.value || classifying.value || uploading.value) {
+    error.value = '请核对当前成员并等待本批处理完成';
+    return;
+  }
   result.value = null;
   stopPolling();
   jobs.value = [];
@@ -468,31 +506,34 @@ function addFiles(files: File[]) {
     error.value = "一次导入总大小不能超过 2 GB";
     return;
   }
-  /* 入队过程的同步异常（如旧浏览器缺失 API）必须浮现给用户，避免“选完文件毫无反应” */
+  const panel = measurementPanel.value;
+  const member = app.selectedMemberId.value;
+  if (!member || !panel) return;
+  classifying.value = true;
   try {
     for (const file of files) {
-      const duplicate = items.value.some((item) =>
-        item.file.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified
-      );
-      if (duplicate) continue;
-      items.value.push({
-        id: createItemId(),
-        file,
-        previewUrl: canPreview(file) ? URL.createObjectURL(file) : "",
-        rotation: 0
-      });
+      if (!canPreview(file)) {
+        addReport(file);
+        continue;
+      }
+      const preview = await classifyPhoto(file, member).catch(() => undefined);
+      if (panel !== measurementPanel.value || member !== app.selectedMemberId.value) return;
+      if (!preview) error.value = '部分照片本地识别失败，暂列为报告，请核对后再提交。';
+      if (preview?.classification === 'measurement') await panel.append([file], preview);
+      else addReport(file, preview);
     }
   } catch (cause) {
     error.value = `添加文件失败，请重试或更换浏览器（${describeTechnical(cause)}）`;
-  }
+  } finally { classifying.value = false; }
 }
 
-function pick(event: Event) {
+async function pick(event: Event) {
+  if(await cameraPicker.pick(event))return;
   const input = event.target as HTMLInputElement;
   const files = Array.from(input.files || []);
   if (!files.length) {
     /* 部分 WebView（如卓易通/纯血鸿蒙容器）授权后仍可能无法直接唤起相机，返回空文件列表 */
-    error.value = "未获取到照片。请检查相机权限，或尝试使用“选择文件”从相册上传。";
+
     return;
   }
   addFiles(files);
@@ -745,6 +786,7 @@ async function retryJob(job: ProcessingJob) {
 }
 
 async function submit() {
+  if (classifying.value) return;
   if (contextMismatch.value) {error.value = "来源成员与当前成员不一致，请切回原成员或清除来源信息。";return;}
   if (uploading.value || batchRunning.value || importTasks.value.length) return;
   if (!items.value.length) return;
@@ -817,16 +859,16 @@ onActivated(() => {
 <template>
   <section v-if="app.selectedMember.value?.permission !== 'manager'" class="plain-page"><h2>当前档案仅可查看</h2><p>上传档案需要档案管理权限，请联系该档案的共享管理者。</p></section>
   <section v-else class="plain-page upload-page">
+    <Teleport to="body">
+      <QuickCamera v-if="cameraPicker.cameraOpen.value" staged @close="cameraPicker.close" @confirm="cameraPicker.confirm" />
+    </Teleport>
     <div class="page-intro">
-      <div><h2>上传资料</h2><p>保存到 {{ app.selectedMember.value?.displayName || "当前成员" }} 的档案，自动识别后可在记录页查看和核对。</p></div>
+      <div><h2>上传资料</h2><p>保存到 {{ app.selectedMember.value?.displayName || "当前成员" }} 的档案 · 本地自动区分报告与测量照片</p></div>
       <span v-if="items.length" class="count-label">{{ items.length }} 个文件 · {{ formatBytes(totalBytes) }}</span>
     </div>
 
-    <div class="upload-content-types" role="group" aria-label="上传内容">
-      <button class="soft-action-button" type="button" aria-pressed="true"><HealthCategoryIcon category="report" :size="20" />报告资料</button>
-      <button class="soft-action-button" type="button" disabled aria-label="影像，暂未开放"><HealthCategoryIcon category="imaging" :size="20" />影像 <small>暂未开放</small></button>
-    </div>
-    <p class="upload-content-hint">影像文件上传暂未开放，检查报告请使用图片或 PDF。</p>
+
+    <p v-if="classifying" role="status">正在本地识别照片类型…</p>
     <p v-if="contextMismatch" class="inline-panel-error upload-context-error" role="alert">当前成员与这个入口的来源成员不一致。请切回原成员继续，或 <button type="button" @click="router.replace('/upload')">清除来源信息，重新上传</button>。</p>
     <div
       v-if="!importTasks.length"
@@ -837,25 +879,30 @@ onActivated(() => {
       @dragleave.prevent="dragging = false"
       @drop.prevent="drop"
     >
-      <span class="drop-icon"><ImagePlus :size="30" /></span>
-      <strong>拖放报告到这里</strong>
-      <span class="drop-hint">HEIC、JPEG、PNG、WebP 或多页 PDF，<span class="drop-hint-rest">多文件可选择报告组织方式</span></span>
+      <span class="drop-icon"><ImagePlus :size="22" /></span>
+      <div class="drop-copy"><strong>拖放报告或测量照片到这里</strong>
+      <span class="drop-hint">HEIC、JPEG、PNG、WebP 或多页 PDF</span></div>
       <div class="drop-actions">
         <label class="primary-button file-button upload-picker">
           <UploadCloud :size="18" /><span>选择文件</span>
-          <input type="file" :accept="accept" multiple aria-label="选择报告文件" @change="pick" />
+          <input type="file" :accept="accept" multiple aria-label="选择报告文件" :disabled="classifying || uploading" @change="pick" />
         </label>
         <label class="camera-button upload-picker">
           <Camera :size="18" /><span>拍照</span>
-          <input type="file" accept="image/*" capture="environment" aria-label="拍摄报告照片" @change="pick" />
+          <input type="file" accept="image/*" capture="environment" aria-label="拍摄报告照片" :disabled="classifying || uploading" @click="cameraPicker.click" @cancel="cameraPicker.cancel" @change="pick" />
         </label>
-        <button v-if="canUseNasImport" class="nas-import-button" type="button" @click="openLocalBrowser">
+        <button v-if="canUseNasImport" :disabled="classifying" class="nas-import-button" type="button" @click="openLocalBrowser">
           <HardDrive :size="18" /><span>从 NAS 导入</span>
         </button>
       </div>
     </div>
 
     <p v-if="error" class="upload-error">{{ error }}</p>
+    <MeasurementPhotoImport v-if="!contextMismatch && app.selectedMemberId.value" :classifying="classifying" @report="addReport" ref="measurementPanel"
+      :key="JSON.stringify([app.selectedMemberId.value,app.session.value?.id,uploadContext])"
+      :member-id="app.selectedMemberId.value" :process-id="uploadContext.processId"
+      :related-records="uploadContext.relatedRecord ? [uploadContext.relatedRecord] : []" />
+
     <div v-if="result && result.memberId === app.selectedMemberId.value" class="upload-success">
       <CheckCircle2 :size="22" />
       <div><strong>本次资料已保存</strong><span>识别将在后台继续，可到记录页查看和核对。</span></div>
@@ -921,8 +968,9 @@ onActivated(() => {
           <FileImage v-else :size="28" />
           <span>{{ index + 1 }}</span>
         </button>
-        <div class="upload-page-info"><strong>{{ item.file.name }}</strong><span><template v-if="organizationMode === 'independent'">报告 {{ index + 1 }} · </template>{{ formatBytes(item.file.size) }}<template v-if="item.rotation"> · 旋转 {{ item.rotation }}°</template></span></div>
+        <div class="upload-page-info"><strong>{{ item.file.name }}</strong><span><template v-if="organizationMode === 'independent'">报告 {{ index + 1 }} · </template>{{ formatBytes(item.file.size) }}<template v-if="item.rotation"> · 旋转 {{ item.rotation }}°</template></span><button class="change-kind" v-if="canPreview(item.file)" type="button" :disabled="classifying || uploading || contextMismatch" @click.stop="toMeasurement(index)">{{ item.preview?.classification === 'report' ? '改为测量' : '暂按报告 · 改为测量' }}</button></div>
         <div class="upload-page-actions">
+
           <button class="upload-touch-sort" type="button" title="上移" aria-label="上移文件" :disabled="index === 0 || uploading" @click.stop="moveWithButton(item.id, -1)"><ArrowUp :size="17" /></button>
           <button class="upload-touch-sort" type="button" title="下移" aria-label="下移文件" :disabled="index === items.length - 1 || uploading" @click.stop="moveWithButton(item.id, 1)"><ArrowDown :size="17" /></button>
           <button type="button" title="顺时针旋转" @click="rotate(item)"><RotateCw :size="17" /></button>
@@ -932,7 +980,7 @@ onActivated(() => {
       </template>
       <div class="upload-submit">
         <span>{{ items.length }} 个文件 · {{ formatBytes(totalBytes) }}<template v-if="canSubmitOrganization">，提交后离开页面仍会继续处理</template><template v-else-if="organizationMode === 'custom'">，请先完成全部文件分组</template><template v-else>，请先选择报告组织方式</template></span>
-        <button class="primary-button" type="button" :disabled="contextMismatch || uploading || batchRunning || !canSubmitOrganization" @click="submit">
+        <button class="primary-button" type="button" :disabled="contextMismatch || uploading || batchRunning || classifying || !canSubmitOrganization" @click="submit">
           <LoaderCircle v-if="uploading" class="spin-icon" :size="18" />
           <UploadCloud v-else :size="18" />
           {{ uploading ? "正在保存" : "保存并开始识别" }}
@@ -1068,9 +1116,22 @@ onActivated(() => {
 </template>
 
 <style scoped>
-.upload-content-types { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
-.upload-content-types button { gap: 6px; font-size: 14px; }
-.upload-content-types small { font-size: 12px; }
-.upload-content-types button:disabled { opacity: .45; cursor: not-allowed; }
-.upload-content-hint { color: var(--muted); font-size: 12px; line-height: 1.6; margin: 0 0 12px; }
+.change-kind { background:none; color:var(--brand-strong); border:0; padding:4px 0; text-align:left; cursor:pointer; }
+.upload-page { container-type: inline-size; }
+.upload-page .page-intro { min-height: 0; margin-bottom: 12px; }
+.upload-page .drop-zone {
+  min-height: 0;
+  padding: 14px 16px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+}
+.drop-zone .drop-icon { width: 44px; height: 44px; margin: 0; }
+.drop-copy { display: grid; gap: 3px; justify-self: start; font-size: 14px; }
+.drop-zone .drop-actions { margin: 0; gap: 8px; }
+@container (max-width: 720px) {
+  .upload-page .drop-zone { grid-template-columns: 1fr; padding: 12px; gap: 10px; }
+  .drop-zone .drop-icon { display: none; }
+  .drop-copy { justify-self: center; text-align: center; }
+  .drop-zone .drop-actions { max-width: 100%; flex-wrap: wrap; justify-content: center; }
+}
 </style>

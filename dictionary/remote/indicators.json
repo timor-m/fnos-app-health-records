@@ -2,7 +2,7 @@
   "$schema": "../schemas/indicators.schema.json",
   "formatVersion": 1,
   "layer": "remote",
-  "revision": 34,
+  "revision": 35,
   "indicators": [
     {
       "canonicalKey": "lipid_ldl_hdl_ratio",
@@ -27,6 +27,32 @@
         "生化"
       ],
       "explanation": "原报告明确给出的 LDL-C 与 HDL-C 比值，无量纲；不同于总胆固醇/HDL-C 比值和动脉硬化指数，不由系统自行计算。"
+    },
+    {
+      "canonicalKey": "lipid_vldl_c",
+      "displayName": "极低密度脂蛋白胆固醇",
+      "categoryKey": "lipids",
+      "order": 31,
+      "kind": "quantitative",
+      "valueType": "numeric",
+      "specimen": "serum",
+      "defaultUnit": null,
+      "unitDimension": "other",
+      "aliases": [
+        "极低密度脂蛋白胆固醇",
+        "血清极低密度脂蛋白胆固醇",
+        "VLDL-C",
+        "VLDL cholesterol"
+      ],
+      "allowedUnits": [
+        "mmol/L",
+        "mg/dL"
+      ],
+      "sectionHints": [
+        "血脂",
+        "生化"
+      ],
+      "explanation": "原报告列出的极低密度脂蛋白胆固醇（VLDL-C），与低密度脂蛋白胆固醇、极低密度脂蛋白颗粒数及甘油三酯分别记录。按原单位观察，不自行推算。"
     },
     {
       "canonicalKey": "lipid_sdldl_c",
@@ -1118,7 +1144,8 @@
         "F-PSA/T-PSA",
         "fPSA/tPSA",
         "游离总PSA比值",
-        "游离前列腺特异性抗原比值"
+        "游离前列腺特异性抗原比值",
+        "游离前列腺抗原比值"
       ],
       "allowedUnits": [],
       "sectionHints": [
@@ -2845,6 +2872,31 @@
       "explanation": "载脂蛋白 B 定量结果，应结合血脂报告参考范围观察。"
     },
     {
+      "canonicalKey": "lipid_apoe",
+      "displayName": "载脂蛋白E",
+      "categoryKey": "lipids",
+      "order": 45,
+      "kind": "quantitative",
+      "valueType": "numeric",
+      "specimen": "serum",
+      "defaultUnit": "mg/L",
+      "unitDimension": "mass_concentration",
+      "aliases": [
+        "载脂蛋白E",
+        "血清载脂蛋白E",
+        "载脂蛋白E(ApoE)",
+        "Apolipoprotein E"
+      ],
+      "allowedUnits": [
+        "mg/L"
+      ],
+      "sectionHints": [
+        "血脂",
+        "生化"
+      ],
+      "explanation": "血清载脂蛋白 E 的质量浓度，不表示 APOE 基因分型。"
+    },
+    {
       "canonicalKey": "laboratory_gastrin_17",
       "displayName": "胃泌素 17",
       "categoryKey": "laboratory_other",
@@ -4447,7 +4499,8 @@
         "EBV-VCA-IgA",
         "VCA-IgA",
         "EB病毒壳抗原IgA抗体",
-        "EB病毒VCA-IgA"
+        "EB病毒VCA-IgA",
+        "EB病毒衣壳抗原IgA抗体"
       ],
       "allowedUnits": [],
       "sectionHints": [
@@ -6845,7 +6898,8 @@
         "Y-GT",
         "血清γ-谷氨酰基转移酶测定",
         "血清y-谷氨酰基转移酶测定",
-        "Gamma-谷氨酰氨基转移酶"
+        "Gamma-谷氨酰氨基转移酶",
+        "Y-谷氨酰基转移酶"
       ],
       "sectionHints": [
         "肝功能",
@@ -6929,7 +6983,8 @@
     {
       "canonicalKey": "vision_corrected_right",
       "aliases": [
-        "右眼矫正"
+        "右眼矫正",
+        "矫正视力-右眼"
       ],
       "sectionHints": [
         "视力",
@@ -6964,7 +7019,8 @@
       "aliases": [
         "天冬氨酸氨基转移酶",
         "天门冬氨酸氨基转氨酶",
-        "天冬氨酸氨基转氨酶"
+        "天冬氨酸氨基转氨酶",
+        "天门冬氨基酸转移酶"
       ],
       "sectionHints": [
         "肝功能",
@@ -7142,7 +7198,8 @@
     {
       "canonicalKey": "liver_ag_ratio",
       "aliases": [
-        "白/球比例"
+        "白/球比例",
+        "白球蛋白比例"
       ],
       "sectionHints": [
         "肝功能",
@@ -7415,6 +7472,16 @@
       "sectionHints": [
         "电解质",
         "生化"
+      ]
+    },
+    {
+      "canonicalKey": "vision_corrected_left",
+      "aliases": [
+        "矫正视力-左眼"
+      ],
+      "sectionHints": [
+        "眼科",
+        "视力"
       ]
     }
   ],

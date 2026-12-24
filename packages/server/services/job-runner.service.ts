@@ -1,3 +1,5 @@
+import {fillLocalBasics,localOcrOnly} from './local-report-basics.service';
+import { backupSnapshotActive } from '../utils/backup-state';
 import { processPageAppendJob } from "./page-append.service";
 import { assertNoPageAppend } from "./page-append-lock.service";
 import {
@@ -216,7 +218,7 @@ function safeStoragePath(relativePath: string) {
 }
 
 export function claimNextJob() {
-  if (storageMigrationPaused()) return null;
+  if (storageMigrationPaused() || backupSnapshotActive()) return null;
   const db = getDatabase();
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -924,7 +926,7 @@ function completeJob(job: JobRow, response: WorkerResponse) {
       workerLastHeartbeatElapsedMs: response.workerLastHeartbeatElapsedMs,
     },
   });
-  if (job.jobType === "ocr") queueAiJobIfReady(job.reportId, job.id);
+  if (job.jobType === "ocr" && !localOcrOnly(job.reportId)) queueAiJobIfReady(job.reportId, job.id);
 }
 
 function reportHasUsableStructuredResult(reportId: string) {
@@ -978,6 +980,16 @@ export function reconcileReportProcessingStatus(reportId: string) {
   const allCancelled =
     currentJobs.length > 0 &&
     currentJobs.every((job) => job.status === "cancelled");
+  if (
+    !hasActive && !hasFailure &&
+    currentJobs.some(job => job.jobType === "ocr" && job.status === "completed") &&
+    !currentJobs.some(job => job.jobType === "ai_extract") &&
+    (!isAiExtractionConfigured() || localOcrOnly(reportId)) &&
+    reportOcrTextLength(reportId) > 0
+  ) {
+    fillLocalBasics(reportId);
+    previous.title = String(db.prepare('SELECT title FROM reports WHERE id=?').get(reportId)?.title || previous.title);
+  }
   let status = previous.status;
   if (hasActive) {
     status = "processing";
@@ -986,7 +998,8 @@ export function reconcileReportProcessingStatus(reportId: string) {
   } else if (allCancelled) {
     status = preservedReportStatus(reportId, context.previousReportStatus);
   } else if (hasCompleted) {
-    status = "needs_review";
+    status = currentJobs.every(job => job.pipelineVersion === 'image-only-v1' && job.status === 'completed')
+      ? "ready" : "needs_review";
   } else if (["queued", "processing", "uploading"].includes(previous.status)) {
     status = preservedReportStatus(reportId, context.previousReportStatus);
   }
@@ -1412,7 +1425,7 @@ export async function processNextJob(
 }
 
 async function tick() {
-  if (busy || storageMigrationPaused()) return;
+  if (busy || (storageMigrationPaused() || backupSnapshotActive())) return;
   const config = getAppConfig();
   if (!hasOcrRuntime(config)) return;
   if (config.storageError) return;
@@ -1531,6 +1544,7 @@ export function queueManualAiExtraction(user: RequestUser, reportId: string) {
     throw createError({ statusCode: 404, statusMessage: "报告不存在" });
   assertMemberManage(user, report.memberId);
   assertNoPageAppend(reportId);
+  if (localOcrOnly(reportId)) throw createError({statusCode:409,statusMessage:'该资料仅允许本地 OCR，未启用 AI 整理'});
   if (!isAiExtractionConfigured()) {
     throw createError({
       statusCode: 409,
@@ -1830,7 +1844,7 @@ export function reprocessReportOcrAndAi(user: RequestUser, reportId: string) {
         previousTitle: report.title,
         pageCount: pages.length,
         queuedOcr: queuedOcrJobs.length,
-        aiConfigured: isAiExtractionConfigured(),
+        aiConfigured: !localOcrOnly(reportId) && isAiExtractionConfigured(),
         manualFieldKeys: [...manualFieldKeys],
         batchId,
       }),
@@ -1846,7 +1860,7 @@ export function reprocessReportOcrAndAi(user: RequestUser, reportId: string) {
     status: "processing" as const,
     batchId,
     queuedOcr: queuedOcrJobs.length,
-    aiWillRun: isAiExtractionConfigured(),
+    aiWillRun: !localOcrOnly(reportId) && isAiExtractionConfigured(),
   };
 }
 

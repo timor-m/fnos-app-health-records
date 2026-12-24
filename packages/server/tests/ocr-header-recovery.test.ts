@@ -627,3 +627,50 @@ test('explicit reference/method headers preserve separate abbreviations and fuse
   const narrow = raw.map(l=>l.id==='c2'?{...l,box:[240,85,310,105]}:l);
   assert.ok(!recoverHeaderAlignedTable(narrow).some(l=>l.id==='c2:result'));
 });
+
+test('English abbreviation cells stay separate from current results in both panels', () => withPlanner(() => {
+  const raw = [0, 850].flatMap((offset, panel) => [
+    ['项目名称', '英文', '结果', '参考区间', '单位'],
+    ['合成检测甲', 'ABC%', String(31 + panel), '20~80', '%'],
+    ['合成检测乙', 'XY2#', String(40 + panel), '30~60*10^9/L', ''],
+  ].flatMap((row, i) => row.flatMap((text, j) => {
+    if (!text) return [];
+    const x = offset + (i ? [10, 275, 415, 545, 700] : [10, 260, 365, 525, 700])[j];
+    const y = 30 + i * 65;
+    return [{id:`p${panel}r${i}c${j}`, text, confidence:.99,
+      box:[x,y,x+(i && j===1 ? 110 : 75),y+30]}];
+  })));
+  const [page] = rebuildOcrPages([{pageId:'synthetic',pageNumber:1,linesJson:JSON.stringify(raw)}]);
+  const facts = page.lines.flatMap(line => line.localObservations);
+  assert.deepEqual(facts.map(f=>f.numericValue).sort(), [31,32,40,41]);
+  for (const fact of facts.filter(f=>f.itemName.includes('乙'))) {
+    assert.equal(fact.referenceHigh,60);
+    assert.equal(fact.unit,'×10^9/L');
+  }
+}));
+
+test('microscopy ranges are not reduced to their first number', () => withPlanner(() => {
+  const raw = [['名称','结果','参考范围','单位'],['合成检测甲','2-4','0-5','个/HP'],['合成检测乙','微浊','','']]
+    .flatMap((row,i) => row.flatMap((text,j) => text ? [{id:`c${i}-${j}`,text,confidence:.99,
+      box:[j*160,i*60,j*160+100,i*60+24]}] : []));
+  const [page] = rebuildOcrPages([{pageId:'synthetic',pageNumber:1,linesJson:JSON.stringify(raw)}]);
+  assert.deepEqual(page.lines.flatMap(l=>l.localObservations).map(f=>[f.resultText,f.numericValue]),[['2-4',null],['微浊',null]]);
+}));
+
+test('a code joined to a Chinese name cannot extend into the current result', () => withPlanner(() => {
+  for (const right of [355, 450]) {
+    const raw = [
+      ...['代码','名称','结果','参考区间','单位'].map((text,i)=>({
+        text,box:[i*200,0,i*200+80,30],
+      })),
+      {text:'ABC-X 合成项目',box:[40,60,right,90]},
+      {text:'微浊',box:[410,60,490,90]},
+      {text:'透明',box:[610,60,690,90]},
+      {text:'个/HP',box:[810,60,890,90]},
+    ].map((cell,index)=>({...cell,id:'cell'+index,confidence:.99}));
+    const [page] = rebuildOcrPages([{pageId:'synthetic',pageNumber:1,linesJson:JSON.stringify(raw)}]);
+    const line=page.lines.find(l=>l.text.includes('合成项目'))!;
+    assert.equal(line.tableStructureUnsafe, right===450);
+    if (right===355) assert.deepEqual(line.localObservations.map(o=>[o.resultText,o.unit,o.referenceText]),[['微浊','个/HP','透明']]);
+  }
+}));

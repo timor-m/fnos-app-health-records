@@ -34,7 +34,7 @@ async function load(memberId: string, silent = false) {
   try {
     const nextNotifications=await request<AppNotification[]>(memberId ? `notifications?memberId=${encodeURIComponent(memberId)}` : 'notifications');
     if(current!==requestVersion||memberId!==app.selectedMemberId.value)return false;
-    notifications.value = nextNotifications.filter(item => item.type !== "feedback_updated" || app.session.value?.isAdmin);
+    notifications.value = nextNotifications.filter(item => !["feedback_updated","backup"].includes(item.type) || app.session.value?.isAdmin);
     return true;
   } catch(cause) {
     if(current===requestVersion)error.value=cause instanceof Error?cause.message:'通知加载失败';
@@ -45,6 +45,7 @@ async function load(memberId: string, silent = false) {
 }
 
 function notificationMeta(item: AppNotification) {
+  if (item.type === "backup") return { label: "自动备份", chip: item.severity === "warning" ? "chip--amber" : "chip--green" };
   if (item.type === "feedback_updated") return { label: "反馈更新", chip: "chip--amber" };
   if (item.type === "report_failed") return { label: "处理失败", chip: "chip--red" };
   if (item.severity === "warning") return { label: "需要注意", chip: "chip--amber" };
@@ -126,7 +127,7 @@ watch(() => app.selectedMemberId.value, (memberId) => {
           <span class="item-icon"><BellRing :size="19" /></span>
           <div class="reminder-card-main">
             <strong>{{ item.title }}</strong>
-            <span>{{ formatDatabaseTime(item.createdAt) }} · {{ item.type === "feedback_updated" ? `反馈 ${item.feedbackNumber}` : item.reportTitle || "关联报告" }}</span>
+            <span>{{ formatDatabaseTime(item.createdAt) }} · {{ item.type === "feedback_updated" ? `反馈 ${item.feedbackNumber}` : item.type === "backup" ? "应用完整备份" : item.reportTitle || "关联报告" }}</span>
             <small v-if="item.message">{{ item.message }}</small>
           </div>
         </div>
@@ -134,6 +135,7 @@ watch(() => app.selectedMemberId.value, (memberId) => {
           <span class="chip status-label" :class="notificationMeta(item).chip">{{ notificationMeta(item).label }}</span>
           <div class="row-actions">
             <button v-if="item.type === 'feedback_updated' && app.session.value?.isAdmin" type="button" :disabled="actionPendingId === item.id" @click="openFeedback(item)">查看反馈</button>
+            <button v-if="item.type === 'backup' && app.session.value?.isAdmin" type="button" @click="router.push('/me/data')">备份设置</button>
             <button v-if="item.reportId" type="button" @click="openReport(item.reportId)">查看报告</button>
             <button type="button" :disabled="actionPendingId === item.id" @click="setNotificationStatus(item, 'archived')"><CheckCircle2 :size="15" />知道了</button>
           </div>

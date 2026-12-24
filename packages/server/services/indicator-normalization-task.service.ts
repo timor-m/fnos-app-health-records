@@ -1,3 +1,4 @@
+import { backupSnapshotActive } from '../utils/backup-state';
 import { createError } from "h3";
 import { rollbackAfterError, getDatabase } from "../database/client";
 import { isAdministrator, type RequestUser } from "../domain/request-user";
@@ -254,7 +255,7 @@ async function executeTask(row: TaskRow) {
 async function drainTasks() {
   let processed = 0;
   while (true) {
-    if (getAppConfig().storageError || storageMigrationPaused()) break;
+    if (getAppConfig().storageError || (storageMigrationPaused() || backupSnapshotActive())) break;
     const task = claimNextTask();
     if (!task) break;
     await executeTask(task);

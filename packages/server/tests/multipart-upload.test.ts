@@ -1,6 +1,8 @@
+import photoUpload from '../routes/api/measurements/photo.post';
+import { stopWorker } from '../services/ocr-worker-client';
 import {createMember} from "../services/member.service";
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { writeFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -110,4 +112,47 @@ test('uploaded backup restores through the existing validator and rejects unauth
   const req=new Request('http://localhost/upload',{method:'POST',body:new ReadableStream({pull(){pulled=true;}},{highWaterMark:0}),duplex:'half'} as RequestInit);
   await assert.rejects(()=>restore({req,headers:req.headers,context:{requestUser:{...user,isAdmin:false,isGatewayAdmin:false}}} as unknown as H3Event),e=>toApiErrorPayload(e).status===403);
   assert.equal(pulled,false);
+}));
+
+test('measurement confirmation binds original, preview and member, saves history once',()=>withStorage(async dir=>{
+  const {app,user}=authenticatedApp();
+  app.post('/photo',photoUpload);
+  const {id}=createMember(user,{displayName:'合成测试',createSelf:true});
+  const script=join(dir,'worker.mjs');
+  writeFileSync(script,`
+    import {createInterface} from 'node:readline';
+    console.log(JSON.stringify({type:'ready',ok:true}));
+    createInterface({input:process.stdin}).on('line',line=>{
+      console.log(JSON.stringify({id:JSON.parse(line).id,ok:true,lines:[]}));
+    });`);
+  process.env.OCR_PYTHON_BIN=process.execPath;
+  process.env.OCR_WORKER_SCRIPT=script;
+  try {
+    const send=(suffix:number,confirmation?:unknown,memberId=id)=>{
+      const body=new FormData();
+      body.set('memberId',memberId);
+      body.set('action',confirmation?'confirm':'preview');
+      if(confirmation) body.set('confirmation',JSON.stringify(confirmation));
+      body.append('files',new Blob([Uint8Array.from([137,80,78,71,13,10,26,10,suffix])]),'fixture.png');
+      return app.request('http://localhost/photo',{method:'POST',body});
+    };
+    const response=await send(1);
+    assert.equal(response.status,200);
+    const {token,...preview}=(await response.json()).data;
+    const confirmation={token,preview,values:{vital_pulse:74},recordedAt:'2025-01-01T11:00'};
+    assert.equal((await send(2,confirmation)).status,409);
+    assert.equal((await send(1,{...confirmation,preview:{...preview,time:'2025-01-01T10:00'}})).status,409);
+    const other=createMember(user,{displayName:'另一合成测试',relationship:'child'});
+    assert.equal((await send(1,confirmation,other.id)).status,409);
+    const db=getDatabase();
+    assert.equal(db.prepare('SELECT count(*) AS n FROM reports').get()!.n,0);
+    assert.equal((await send(1,confirmation)).status,200);
+    assert.equal((await send(1,confirmation)).status,409);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM measurement_photo_history').get()!.n,2);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM reports').get()!.n,1);
+  } finally {
+    stopWorker();
+    delete process.env.OCR_PYTHON_BIN;
+    delete process.env.OCR_WORKER_SCRIPT;
+  }
 }));

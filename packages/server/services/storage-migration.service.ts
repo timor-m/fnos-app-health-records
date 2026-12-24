@@ -1,3 +1,4 @@
+import { backupOperationActive } from '../utils/backup-state';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, createReadStream, existsSync, readFileSync } from 'node:fs';
 import { access, lstat, mkdir, open, readdir, realpath, rename, statfs, unlink } from 'node:fs/promises';
@@ -67,7 +68,7 @@ async function inventory(source: string) {
 
 export async function previewStorageMigration(rootId: string) {
   if (cleaning) issue('正在清理旧档案，请稍后再迁移');
-  if (storageMigrationPaused()) issue('已有迁移需要完成或取消');
+  if (backupOperationActive() || storageMigrationPaused()) issue('已有迁移需要完成或取消');
   const root = await targetRoot(rootId);
   const target = root.target;
   if (root.returnToDefault) {
@@ -350,23 +351,23 @@ function launch(state: StorageMigration) {
 export async function startStorageMigration(rootId: string) {
   supportedDeployment();
   await previewStorageMigration(rootId);
-  if (running || cleaning || storageMigrationPaused()) issue('已有迁移或清理正在执行');
+  if (running || cleaning || backupOperationActive() || storageMigrationPaused()) issue('已有迁移或清理正在执行');
   const root = await targetRoot(rootId);
-  if (running || cleaning || storageMigrationPaused()) issue('已有迁移或清理正在执行');
+  if (running || cleaning || backupOperationActive() || storageMigrationPaused()) issue('已有迁移或清理正在执行');
   const id = randomUUID();
   const source = await realpath(getAppConfig().storageDir);
   const state: StorageMigration = { version: 1, id, archiveId: randomUUID(), rootId, source,
     target: root.target, phase: 'waiting', files: 0, copiedFiles: 0, bytes: 0, copiedBytes: 0,
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), error: null, cancelRequested: false, switched: false };
   // Recheck after the last asynchronous preflight step.
-  if (running || cleaning || storageMigrationPaused()) issue('已有迁移或清理正在执行');
+  if (running || cleaning || backupOperationActive() || storageMigrationPaused()) issue('已有迁移或清理正在执行');
   writeStorageMigration(state); launch(state);
   return getStorageMigration();
 }
 
 export function resumeStorageMigration() {
   supportedDeployment();
-  if (running || cleaning) issue('迁移或清理正在执行');
+  if (running || cleaning || backupOperationActive()) issue('迁移、清理或备份正在执行');
   const state = readStorageMigration();
   if (!state || ['completed', 'cancelled'].includes(state.phase)) issue('没有可继续的迁移');
   state.phase = state.switched || (state.rootId === 'default' && state.phase === 'switching') ? 'switching' : 'waiting'; state.error = null; state.cancelRequested = false;
@@ -402,7 +403,7 @@ async function cleanupContext(id: string, checkedManifest?: CleanupManifest) {
   supportedDeployment();
   const state = readStorageMigration();
   const config = getAppConfig();
-  if (!state || state.id !== id || state.phase !== 'completed' || !state.switched || running || storageMigrationPaused()
+  if (!state || state.id !== id || state.phase !== 'completed' || !state.switched || running || backupOperationActive() || storageMigrationPaused()
     || config.storageError || resolve(config.storageDir) !== state.target || contains(state.source, state.target)
     || contains(state.target, state.source)) issue('当前迁移未完成或新档案不可用，不能清理旧副本');
   let manifest: CleanupManifest;

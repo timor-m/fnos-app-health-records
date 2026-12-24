@@ -1,3 +1,4 @@
+import { backupSnapshotActive } from '../utils/backup-state';
 import { Worker } from 'node:worker_threads';
 import { existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
@@ -141,7 +142,7 @@ onDatabaseClosing(() => {
 });
 
 export async function runTrendSnapshotTasksOnce() {
-  if (running || storageMigrationPaused() || isStorageNormalizationActive() || isStorageMaintenanceActive() || getAppConfig().storageError) return;
+  if (running || (storageMigrationPaused() || backupSnapshotActive()) || isStorageNormalizationActive() || isStorageMaintenanceActive() || getAppConfig().storageError) return;
   running = true;
   try {
     const db = getDatabase();
@@ -159,9 +160,9 @@ export async function runTrendSnapshotTasksOnce() {
     if (!job) return;
     try {
       const result = await computeTrendSnapshotInWorker(job);
-      if (initialized === db && getDatabase() === db && !storageMigrationPaused()) publishTrendSnapshot(job, result, db);
+      if (initialized === db && getDatabase() === db && !(storageMigrationPaused() || backupSnapshotActive())) publishTrendSnapshot(job, result, db);
     } catch {
-      if (initialized === db && getDatabase() === db && !storageMigrationPaused()) failTrendSnapshot(job, db);
+      if (initialized === db && getDatabase() === db && !(storageMigrationPaused() || backupSnapshotActive())) failTrendSnapshot(job, db);
     }
   } finally { running = false; }
 }
@@ -179,3 +180,5 @@ export function stopTrendSnapshotRunner() {
   for (const worker of workers) void worker.terminate();
   workers.clear();
 }
+
+export function isTrendSnapshotActive() { return running; }

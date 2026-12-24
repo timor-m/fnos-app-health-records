@@ -14,6 +14,7 @@ import { getAppConfig } from "../utils/runtime-config";
 export type WorkerRequest = {
   action: "inspect_pdf" | "thumbnail" | "ocr" | "assemble_pdf";
   imagePath: string;
+  imageRole?: "measurement" | "date";
   mimeType?: string | null;
   outputPath?: string;
   pageNumber?: number | null;
@@ -31,6 +32,8 @@ export type WorkerRequest = {
 };
 
 export type WorkerResponse = {
+  photoRows?: Record<string,string>;
+  photoMetadata?: Record<string,string>;
   ok: boolean;
   errorCode?: string;
   errorMessage?: string;

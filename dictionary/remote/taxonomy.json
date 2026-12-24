@@ -2,7 +2,7 @@
   "$schema": "../schemas/taxonomy.schema.json",
   "formatVersion": 1,
   "layer": "remote",
-  "revision": 34,
+  "revision": 35,
   "groups": [],
   "categories": [
     {

@@ -70,6 +70,7 @@ for (const relativePath of [
   "app/ui/config",
   "app/server/serve.mjs",
   "app/server/server/trend-snapshot-worker.mjs",
+  "app/server/server/backup-worker.mjs",
   "app/ocr-worker/worker.py",
   "wizard/uninstall"
 ]) {

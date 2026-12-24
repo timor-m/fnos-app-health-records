@@ -7,7 +7,7 @@ import type {HealthProcessDetail} from '../../shared/health-process';
 import {useConfirm} from '../src/composables/useConfirm';
 const api=vi.hoisted(()=>({request:vi.fn()}));
 const touch=ref(true);
-const app={selectedMemberId:ref('member'),selectedMember:ref({id:'member',permission:'manager'}),dataVersion:ref(0),notifyDataChanged:vi.fn()};
+const app={session:ref({id:'user'}),selectedMemberId:ref('member'),selectedMember:ref({id:'member',permission:'manager'}),dataVersion:ref(0),notifyDataChanged:vi.fn()};
 vi.mock('../src/components/HealthProcessCarePanel.vue',()=>({default:{template:'<div/>'}}));
 vi.mock('../src/composables/useAppContext',()=>({useAppContext:()=>app}));
 vi.mock('../src/composables/useTouchRecordDetail',()=>({useTouchRecordDetail:()=>touch}));

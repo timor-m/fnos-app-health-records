@@ -250,6 +250,40 @@ class TableRetryTest(unittest.TestCase):
         joined = [*item[:3], [item[0]], [item[1]], [.99]]
         self.assertEqual(worker.normalize_result([joined])[0]['box'],item[0])
 
+    def test_inverted_table_reuses_one_upright_pass_and_restores_pixels(self):
+        from PIL import Image
+        from unittest.mock import patch
+        import tempfile
+        upright = [ocr_line(text, .99, x, y, x+50, y+18)
+                   for y, row in [(10, ['项目名称', '结果', '单位']),
+                                  (55, ['合成甲', '10', 'U/L']), (95, ['合成乙', '12', 'U/L'])]
+                   for x, text in zip([10, 130, 220], row)]
+        inverted = worker.restore_quarter_turn(upright, 180, 300, 200)
+        self.assertTrue(worker.inverted_table(inverted))
+        self.assertFalse(worker.inverted_table(upright))
+        self.assertFalse(worker.inverted_table(inverted[1:]))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'scan.png'
+            Image.new('RGB', (300, 200), 'white').save(path)
+            for fail in (False, True):
+                calls = []
+                def engine(value):
+                    calls.append(Path(value).name)
+                    if fail and len(calls) > 1:
+                        raise ValueError('synthetic retry error')
+                    items = inverted if len(calls) == 1 else upright
+                    return [(line['box'], line['text'], .99) for line in items], None
+                with patch.object(worker, 'photo_perspective_variant', return_value=None), \
+                     patch.object(worker, 'retry_missing_header_cells', side_effect=lambda e,p,l,**kw:(l,[])), \
+                     patch.object(worker, 'retry_suspicious_table_rows', side_effect=lambda e,p,l,**kw:(l,[])), \
+                     patch.object(worker, 'enhance_page_lines', side_effect=lambda p,l:l):
+                    lines, meta = worker.recognize_image(engine, path, None)
+                self.assertEqual(calls, ['scan.png', 'turn-180.png'])
+                self.assertEqual([worker.line_rect(line) for line in lines],
+                                 [worker.line_rect(line) for line in inverted])
+                if not fail:
+                    self.assertEqual(meta['rotation'], 180)
+
     def test_sideways_table_retry_is_bounded_and_restores_original_coordinates(self):
         try:
             from PIL import Image
@@ -854,6 +888,78 @@ class TableRetryTest(unittest.TestCase):
                 self.assertEqual(budget['retryCalls'], 2 if replies[:2] == ('mg/L', 'mg/L') else 4)
                 self.assertEqual(budget['cellUnresolved'], 0 if expected == 'mg/L' else 1)
 
+    def test_paired_dash_detection_requires_repeated_isolated_strokes_in_both_columns(self):
+        import numpy as np
+        page = np.full((340, 700, 3), 255, dtype=np.uint8)
+        lines = [ocr_line(text, .99, x, 10, x+80, 50)
+                 for text, x in [('名称',30), ('结果',250), ('参考范围',470)]]
+        for i, y in enumerate([95,155,215,275]):
+            lines.append(ocr_line('合成项目', .99, 30, y-18, 130, y+18))
+            if i == 3:
+                continue
+            for x in [290,510]:
+                page[y-1:y+2,x-8:x+8] = 0
+        # A plus sign must not turn into a minus, even with a matching reference.
+        page[207:224,289:292] = 0
+        marks = worker.paired_table_dashes(page, lines)
+        self.assertEqual([m['text'] for m in marks], ['-']*4)
+        self.assertTrue(all(worker.line_rect(m)[3] < 180 for m in marks))
+        self.assertEqual(worker.paired_table_dashes(page, lines[1:]), [])
+        # An existing OCR box is never supplemented with a second result.
+        lines.append(ocr_line('3', .99, 276, 85, 304, 105))
+        self.assertEqual(worker.paired_table_dashes(page, lines), [])
+
+    def test_reference_stroke_never_supplies_a_missing_result(self):
+        import numpy as np
+        page = np.full((340, 700, 3), 255, dtype=np.uint8)
+        lines = [ocr_line(text, .99, x, 10, x+80, 50)
+                 for text, x in [('名称',30), ('结果',250), ('参考范围',470)]]
+        for y in [95,155,215,275]:
+            lines.append(ocr_line('合成项目', .99, 30, y-18, 130, y+18))
+            page[y-1:y+2,502:518] = 0
+            if y != 275:
+                page[y-1:y+2,282:298] = 0
+        # A smudged mark is not a verifiable minus.
+        page[208:216,286:294] = 0
+        lines.append(ocr_line('2+', .99, 270, 255, 310, 295))
+        marks = worker.paired_table_dashes(page, lines)
+        self.assertEqual(len(marks), 5)
+        self.assertEqual(len([m for m in marks if worker.line_rect(m)[0] < 400]), 2)
+
+    def test_short_name_requires_two_agreeing_views_and_retains_original_character(self):
+        import cv2
+        import numpy as np
+        import tempfile
+        lines = [ocr_line('名称', .99, 50, 10, 130, 50), ocr_line('结果', .99, 310, 10, 390, 50),
+                 ocr_line('项', .99, 55, 80, 125, 120), ocr_line('3', .99, 320, 80, 350, 120)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'synthetic.png'
+            cv2.imwrite(str(path), np.full((180, 450, 3), 255, dtype=np.uint8))
+            for first, second, expected in [('甲项','甲项','甲项'),('甲项','乙项','项'),('甲乙','甲乙','项')]:
+                answers = iter([first,second])
+                def engine(_, **kwargs):
+                    return [[next(answers), .99]], None
+                result, _ = worker.retry_missing_header_cells(engine, path, lines)
+                self.assertEqual(result[2]['text'], expected)
+                self.assertEqual(result[3]['text'], '3')
+
+    def test_result_retry_does_not_add_a_fragment_inside_an_existing_reading(self):
+        import cv2
+        import numpy as np
+        import tempfile
+        from unittest.mock import patch
+        original = ocr_line('123', .99, 200, 55, 265, 85)
+        region = {'kind': 'result', 'crop': (190, 50, 280, 90)}
+        def engine(_):
+            return [([[105,30],[210,30],[210,90],[105,90]], '23', .99)], None
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'synthetic.png'
+            cv2.imwrite(str(path), np.full((150, 400, 3), 255, dtype=np.uint8))
+            with patch.object(worker, 'header_retry_regions', return_value=[region]):
+                result, attempts = worker.retry_missing_header_cells(engine, path, [original])
+            self.assertEqual(len(attempts), 2)
+            self.assertEqual([line['text'] for line in result], ['123'])
+
     def test_wrapped_name_duplicate_unit_crops_do_not_discard_successful_retry(self):
         try:
             import cv2
@@ -1217,6 +1323,67 @@ class PdfRadicalTextTest(unittest.TestCase):
                     merged, merge_meta, _ = worker.recognize_input(empty_ocr, path, None, 1)
                 self.assertEqual(merge_meta["source"], "pdf_text_plus_render")
                 self.assertEqual([line["text"] for line in merged], lines_text)
+
+
+class MeasurementPhotoTest(unittest.TestCase):
+    def test_report_reuses_only_matching_preview_once(self):
+        import tempfile
+        from PIL import Image
+        calls = []
+        def engine(path):
+            calls.append(path)
+            return [[[[1,1],[40,1],[40,12],[1,12]], "TEST", .99]], 0
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.png"
+            Image.new("RGB", (250,250), "white").save(path)
+            worker.recognize_input(engine, path, "measurement", None)
+            lines, _, _ = worker.recognize_input(engine, path, "", None)
+            self.assertEqual(lines[0]["text"], "TEST")
+            self.assertEqual(len(calls), 1)
+            worker.recognize_input(engine, path, "", None)
+            self.assertEqual(len(calls), 2)
+            worker.recognize_input(engine, path, "measurement", None)
+            Image.new("RGB", (250,250), "black").save(path)
+            worker.recognize_input(engine, path, "", None)
+            self.assertEqual(len(calls), 4)
+            worker._preview_lines.clear()
+
+    def test_lcd_pair(self):
+        import numpy as np
+        gray = np.full((260, 420), 200, dtype=np.uint8)
+        self.assertIsNone(worker.lcd_reading(gray))
+        for x in (100, 220):
+            for y in (40, 110, 180):
+                gray[y:y+20, x+5:x+95] = 20
+            for y in (60, 130):
+                for offset in (0, 80):
+                    gray[y:y+50, x+offset:x+offset+20] = 20
+        self.assertEqual(worker.lcd_reading(gray), "88")
+        gray[:, 220:] = 200
+        self.assertIsNone(worker.lcd_reading(gray))
+
+    def test_metadata_and_row_consensus(self):
+        import tempfile
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "synthetic.jpg"
+            image = Image.new("RGB", (400, 400))
+            exif = image.getexif()
+            exif[272] = "Test"
+            exif[306] = "2025:01:02 10:00:00"
+            exif[34665] = {36867: "2025:01:01 10:00:00"}
+            exif[34853] = {1: "N", 2: (0, 0, 0), 3: "W", 4: (0, 0, 0)}
+            image.save(path, exif=exif)
+            metadata = worker.measurement_metadata(path)
+            self.assertEqual(metadata["taken"], "2025-01-01T10:00")
+            self.assertEqual(metadata["modified"], "2025-01-02T10:00")
+            self.assertEqual(metadata["device"], "Test")
+            self.assertIn("gps", metadata)
+            labels = [ocr_line("SYS", .99, 0, 100, 50, 120), ocr_line("DIA", .99, 0, 200, 50, 220)]
+            votes = iter(["120"] * 6 + ["70", "71"] * 3)
+            def fake_engine(image, **options):
+                return [[next(votes), .96]], None
+            self.assertEqual(worker.measurement_rows(fake_engine, path, labels), {"0": "120"})
 
 
 if __name__ == "__main__":

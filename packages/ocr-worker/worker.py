@@ -17,6 +17,8 @@ import platform
 import re
 import sys
 import time
+import hashlib
+import copy
 import traceback
 import tempfile
 import threading
@@ -1909,6 +1911,18 @@ def header_retry_regions(lines, width, height, limit=8):
         for name,nb in positioned:
             text=str(name.get('text','')).strip()
             if not (b[0]-h*2<=nb[0]<name_end and b[3]<nb[1]<next_top): continue
+            # A wide name box containing one Han character may have lost a glyph.
+            # Keep the crop inside the name column and require the original glyph.
+            if (re.fullmatch(r'[\u4e00-\u9fff]', text) and nb[0] >= b[0]-h*.5
+                    and nb[2] < result_left and nb[3] > nb[1]
+                    and 1.45 <= (nb[2]-nb[0])/(nb[3]-nb[1]) <= 2.6
+                    and not any(other is not name and rect[0] < nb[2]+.23*h and rect[2] > nb[0]-.23*h
+                                and abs(baseline_y(rect,slope)-baseline_y(nb,slope)) < h*.65
+                                for other,rect in positioned)):
+                regions.append({'kind':'name', 'original':name, 'shortName':text, 'crop':(
+                    max(0,round(nb[0]-.23*h)), max(0,round(nb[1]-.06*h)),
+                    min(int(result_left),round(nb[2]+.23*h)), min(height,round(nb[3]+.06*h)))})
+                continue
             if len(text)<2 or not re.search(r'[\u4e00-\u9fffA-Za-z]',text) or re.search(r'姓名|日期|时间|编号|医生|审核|签名|备注',text): continue
             if text.lower() in roles or table_result_value(text) is not None or table_reference(text): continue
             code_only = bool(re.fullmatch(r'\[[A-Za-z][A-Za-z0-9-]{1,20}\]', text))
@@ -2008,12 +2022,97 @@ def header_retry_regions(lines, width, height, limit=8):
     return sorted(regions,key=lambda r:(r.get('original') is None, {'result':0,'name':1,'reference':2,'unit':3}[r['kind']]))[:limit]
 
 
+def paired_table_dashes(image, lines):
+    """Read short printed strokes missed by text detection, never infer a result from a blank."""
+    import cv2
+    slope = text_baseline_slope(lines)
+    cells = [(line_rect(line), normalized_ocr_text(line.get('text'))) for line in lines if line_rect(line)]
+
+    def stroke(x, y, h):
+        left, top = int(x-1.65*h), int(y-.40*h)
+        right, bottom = int(x+1.65*h), int(y+.40*h)
+        if left < 0 or top < 0 or right > image.shape[1] or bottom > image.shape[0]:
+            return None
+        gray = cv2.cvtColor(image[top:bottom,left:right], cv2.COLOR_BGR2GRAY)
+        scores = []
+        for delta in (22, 42):
+            mask = cv2.adaptiveThreshold(gray,255,cv2.ADAPTIVE_THRESH_MEAN_C,cv2.THRESH_BINARY_INV,41,delta)
+            parts = [part for part in cv2.connectedComponentsWithStats(mask)[2][1:] if part[4] >= 4]
+            if len(parts) != 1:
+                return None
+            u,v,w,t,area = map(int,parts[0])
+            if not (.24*h < w < .65*h and w >= 4*t and t >= 2 and area >= .6*w*t
+                    and abs(left+u+w/2-x) < 1.3*h and abs(top+v+t/2-y) < .28*h):
+                return None
+            # Edge antialiasing changes thickness. Check that the two
+            # strongest scan lines both span nearly the entire bar.
+            spans = sorted((mask[v:v+t,u:u+w] > 0).sum(axis=1))
+            if spans[-2] < .7*w or spans[-1] < .9*w:
+                return None
+            scores.append(float(spans[-2])/w)
+        # Use the text-line height for row alignment, retaining the stroke centre.
+        x1, x2, mid = left+u, left+u+w, top+v+t/2
+        if any(b[0] < x2 and b[2] > x1 and b[1] < mid+t/2 and b[3] > mid-t/2 for b, _ in cells):
+            return None
+        y1, y2 = mid-.35*h, mid+.35*h
+        return {'text':'-', 'confidence':min(scores), 'variant':'paired_dash',
+                'box':[[x1,y1],[x2,y1],[x2,y2],[x1,y2]]}
+
+    additions = []
+    for result, label in cells:
+        if label != '结果':
+            continue
+        h = baseline_height(result,slope)
+        if not 16 <= h <= 160:
+            continue
+        band = sorted((b,t) for b,t in cells if abs(baseline_y(b,slope)-baseline_y(result,slope)) < .65*h)
+        index = band.index((result,label))
+        if not index or index+1 >= len(band) or band[index-1][1] not in ('名称','项目名称','项目') or band[index+1][1] not in ('参考范围','参考区间','参考值'):
+            continue
+        name, ref = band[index-1][0], band[index+1][0]
+        xs = [(b[0]+b[2])/2 for b in (result,ref)]
+        if xs[1]-xs[0] < 3.4*h:
+            continue
+        pairs = []
+        single_references = []
+        for box,text in cells:
+            if not (name[1]+h < box[1] and name[0]-h*.5 <= box[0] < name[2]+h
+                    and box[2] < result[0] and re.search(r'[\u3400-\u9fff]', text)
+                    and not re.search(r'[：:。；]|日期|时间|备注|签名|医生|审核',text)):
+                continue
+            marks = [stroke(x,baseline_y(box,slope)+slope*x,h) for x in xs]
+            if not all(marks):
+                # An explicit graded result can have a printed dash as its reference.
+                # Never transfer that dash into an empty/unclear result cell.
+                if marks[1] and not marks[0] and any(
+                        re.fullmatch(r'[1-4]\+', value)
+                        and abs((r[0]+r[2])/2-xs[0]) < h
+                        and abs(baseline_y(r,slope)-baseline_y(box,slope)) < .35*h
+                        for r,value in cells):
+                    single_references.append(marks[1])
+                continue
+            a,b = map(line_rect,marks)
+            if (abs(baseline_y(a,slope)-baseline_y(b,slope)) < .2*h
+                    and abs((a[2]-a[0])-(b[2]-b[0])) <= .12*h):
+                pairs.append(marks)
+        pairs.sort(key=lambda pair: line_rect(pair[0])[1])
+        if any(line_rect(a[0])[3] >= line_rect(b[0])[1] for a,b in zip(pairs,pairs[1:])):
+            continue
+        if len(pairs) >= 2:
+            additions.extend(mark for pair in pairs for mark in pair)
+            additions.extend(single_references)
+    return additions
+
+
 def retry_missing_header_cells(engine, image_path, lines, budget=None, retry_context=None):
     import cv2
     context = retry_context or PageRetryContext(budget)
     budget = context.budget
     image=cv2.imread(str(image_path))
     if image is None: return lines,[]
+    marks = paired_table_dashes(image, lines)
+    if marks:
+        lines = [*lines, *marks]
     candidates=dedupe_crop_candidates(header_retry_regions(lines,image.shape[1],image.shape[0],limit=None))
     regions=candidates[:max(0,12-budget['cellRetried'])]
     budget['cellCandidates'] += len(candidates)
@@ -2057,7 +2156,15 @@ def retry_missing_header_cells(engine, image_path, lines, budget=None, retry_con
                     # classifier. Reread pixels in that established direction.
                     direction_check = region['kind'] == 'result' and re.match(
                         r'^[↑↓▲▼⬆⬇]', str(region.get('original', {}).get('text', '')))
-                    result,_=engine(str(path), use_cls=False) if direction_check else engine(str(path))
+                    if region.get('shortName'):
+                        words,_ = engine(str(path), use_det=False, use_cls=False)
+                        # Recognition-only uses the original detected box, not the padded region.
+                        result = []
+                        if words and len(words)==1:
+                            box = [[(x-left)*3,(y-top)*3] for x,y in region['original']['box']]
+                            result = [[box, words[0][0], words[0][1]]]
+                    else:
+                        result,_=engine(str(path), use_cls=False) if direction_check else engine(str(path))
                 except Exception:
                     attempts.append({'field':region['kind'],'variant':label,'failed':True})
                     continue
@@ -2079,6 +2186,9 @@ def retry_missing_header_cells(engine, image_path, lines, budget=None, retry_con
                                              [min(b[0] for b in boxes),max(b[3] for b in boxes)]]}]
                 for line in retry_lines:
                     text=normalized_ocr_text(line.get('text'))
+                    if region.get('shortName') and (not re.fullmatch(r'[\u4e00-\u9fff]{2}', text)
+                                                    or region['shortName'] not in text):
+                        continue
                     if region['kind'] == 'result' and region.get('original') is not None and not direction_check and not retry_replacement_allowed(
                             {'result': region['original']}, table_result_value(text)):
                         continue
@@ -2110,6 +2220,13 @@ def retry_missing_header_cells(engine, image_path, lines, budget=None, retry_con
                 best=max(agreed[0],key=lambda line:float(line.get('confidence',0)))
                 if region.get('original') is not None:
                     merged[merged.index(region['original'])]=best
+                elif region['kind'] == 'result' and any(
+                        (box := line_rect(other)) and box[0] <= (bounds[0]+bounds[2])/2 <= box[2]
+                        and box[1] <= (bounds[1]+bounds[3])/2 <= box[3]
+                        for bounds in [line_rect(best)] if bounds for other in merged):
+                    # A clipped retry can read only the trailing digits of a
+                    # populated cell. Never add that fragment as a second result.
+                    continue
                 else:added.append(best)
                 for fragment in region.get('fragments',[]):
                     if fragment in merged:merged.remove(fragment)
@@ -2175,6 +2292,25 @@ def dispensing_quarter_turn(lines):
     return angles.pop() if len(angles) == 1 and 0 not in angles else 0
 
 
+def inverted_table(lines):
+    """Require a reversed header below most text before retrying a half turn."""
+    boxes = [(str(line.get('text', '')).strip(), line_rect(line)) for line in lines]
+    boxes = [(text, box) for text, box in boxes if box]
+    if len(boxes) < 6:
+        return False
+    headings = sorted(((text, box) for text, box in boxes
+                       if text in ('单位', '结果', '项目名称', '名称', '项目', '检验项目', '中文名称')),
+                      key=lambda item: item[1][0])
+    for (unit, left), (result, middle), (name, right) in zip(headings, headings[1:], headings[2:]):
+        if unit != '单位' or result != '结果' or name in ('单位', '结果'):
+            continue
+        if (left[2] < middle[0] and middle[2] < right[0]
+                and max(abs(box[1]-middle[1]) for box in (left, right)) <= 2*(middle[3]-middle[1])
+                and sum(box[3] < middle[1] for _, box in boxes) > len(boxes)/2):
+            return True
+    return False
+
+
 def upright_table_score(lines, height):
     names = [line_rect(line) for line in lines if re.fullmatch(r'项目名称|项目|名称|检验项目', str(line.get('text', '')).strip())]
     results = [line_rect(line) for line in lines if str(line.get('text', '')).strip().startswith('结果')]
@@ -2196,13 +2332,31 @@ def restore_quarter_turn(lines, angle, width, height):
         if not isinstance(box[0], (list, tuple)):
             left, top, right, bottom = box
             box = [[left,top],[right,top],[right,bottom],[left,bottom]]
-        points = [[y, height-x] if angle == 90 else [width-y, x] for x,y in box]
+        points = [[width-x, height-y] if angle == 180 else
+                  [y, height-x] if angle == 90 else [width-y, x] for x,y in box]
         restored.append({**line, 'box': points})
     return restored
 
 
+# Reuse only the first pass on identical prepared bytes. Report-specific
+# perspective correction, rotation retries and table enhancement still run.
+_preview_lines = {}
+
+
+def preview_key(path: Path):
+    now = time.monotonic()
+    for key, (expires, _) in list(_preview_lines.items()):
+        if expires <= now:
+            del _preview_lines[key]
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.digest()
+
+
 def recognize_image(engine: Any, image_path: Path, image_role: str | None, enhance_tables: bool = True,
-                    retry_context=None, prepare_photo=True) -> tuple[list[dict[str, Any]], Any]:
+                    retry_context=None, prepare_photo=True, preview=None) -> tuple[list[dict[str, Any]], Any]:
     if image_role != "date":
         if prepare_photo and enhance_tables:
             with tempfile.TemporaryDirectory(prefix='health-photo-ocr-') as temp_name:
@@ -2213,8 +2367,11 @@ def recognize_image(engine: Any, image_path: Path, image_role: str | None, enhan
                                                    retry_context=retry_context,prepare_photo=False)
                     return restore_photo_coordinates(lines,inverse,width,height), {
                         'source':'photo_perspective','ocr':elapsed}
-        result, engine_elapsed = engine(str(image_path))
-        primary_lines = normalize_result(result)
+        if preview is None:
+            result, engine_elapsed = engine(str(image_path))
+            primary_lines = normalize_result(result)
+        else:
+            primary_lines, engine_elapsed = preview, {"source": "local_preview"}
         sideways_laboratory = enhance_tables and sideways_table(primary_lines)
         dispensing_angle = 0 if sideways_laboratory else dispensing_quarter_turn(primary_lines)
         if dispensing_angle:
@@ -2240,19 +2397,22 @@ def recognize_image(engine: Any, image_path: Path, image_role: str | None, enhan
                             'source': 'quarter_turn_dispensing', 'rotation': dispensing_angle, 'ocr': elapsed}
             except Exception:
                 pass  # A failed optional turn cannot erase the primary OCR.
-        if sideways_laboratory:
+        half_turn = enhance_tables and not sideways_laboratory and inverted_table(primary_lines)
+        if sideways_laboratory or half_turn:
             from PIL import Image
             with Image.open(image_path) as image, tempfile.TemporaryDirectory(prefix='health-table-direction-') as temp_name:
                 width, height = image.size
                 best = None
-                for angle in (90, 270):
+                for angle in ((180,) if half_turn else (90, 270)):
                     path = Path(temp_name)/f'turn-{angle}.png'
                     with image.rotate(-angle, expand=True) as turned:
                         turned.save(path)
                     try:
                         candidate, elapsed = engine(str(path))
                         lines = normalize_result(candidate)
-                        score = upright_table_score(lines, width)
+                        if half_turn and (len(lines) < len(primary_lines)*.8 or inverted_table(lines)):
+                            continue
+                        score = upright_table_score(lines, height if half_turn else width)
                         if not sideways_table(lines) and score[0] and (best is None or score > best[0]):
                             best = score, angle, path, candidate, elapsed
                     except Exception:
@@ -2262,7 +2422,7 @@ def recognize_image(engine: Any, image_path: Path, image_role: str | None, enhan
                     cached = lambda value, **kwargs: (candidate, elapsed) if str(value) == str(path) and not kwargs else engine(value, **kwargs)
                     lines, metadata = recognize_image(cached, path, image_role, enhance_tables, retry_context, prepare_photo=False)
                     return restore_quarter_turn(lines, angle, width, height), {
-                        'source': 'quarter_turn_table', 'rotation': angle, 'ocr': metadata}
+                        'source': 'half_turn_table' if half_turn else 'quarter_turn_table', 'rotation': angle, 'ocr': metadata}
         context = retry_context or PageRetryContext()
         budget = context.budget
         lines, table_attempts = primary_lines, []
@@ -2312,6 +2472,7 @@ def recognize_input(
     image_role: str | None,
     page_number: int | None,
     rotation: int = 0,
+    photo_rows: dict | None = None,
 ) -> tuple[list[dict[str, Any]], Any, dict[str, float] | None]:
     if detect_input_format(input_path) != "pdf":
         validate_image_dimensions(input_path)
@@ -2319,7 +2480,22 @@ def recognize_input(
             ocr_path, coord_width, coord_height = prepare_ocr_image(
                 input_path, rotation, Path(temp_name)
             )
-            lines, engine_elapsed = recognize_image(engine, ocr_path, image_role)
+            if image_role == "measurement":
+                key = preview_key(ocr_path)
+                raw, engine_elapsed = engine(str(ocr_path))
+                lines = normalize_result(raw)
+                if lines and len(lines) <= 500:
+                    if len(_preview_lines) >= 16:
+                        del _preview_lines[next(iter(_preview_lines))]
+                    _preview_lines[key] = (time.monotonic() + 300, copy.deepcopy(lines))
+                if photo_rows is not None:
+                    with suppress(Exception):
+                        photo_rows.update(measurement_rows(engine, ocr_path, lines))
+            else:
+                preview = None
+                if not image_role and _preview_lines:
+                    _, preview = _preview_lines.pop(preview_key(ocr_path), (0, None))
+                lines, engine_elapsed = recognize_image(engine, ocr_path, image_role, preview=preview)
         coord = None
         if coord_width and coord_height:
             coord = {
@@ -2681,12 +2857,14 @@ def run_daemon() -> int:
                 if engine is None:
                     backend = load_engine()
                     engine = backend["engine"]
+                photo_rows = {}
                 lines, engine_elapsed, coord = recognize_input(
                     engine,
                     image_path,
                     str(request.get("imageRole") or ""),
                     int(page_number) if page_number is not None else None,
                     int(request.get("rotation") or 0),
+                    photo_rows,
                 )
                 result = {
                     "engine": backend["name"] if backend else ENGINE_NAME,
@@ -2694,6 +2872,9 @@ def run_daemon() -> int:
                     "lines": lines,
                     "engineElapsed": engine_elapsed,
                 }
+                if request.get("imageRole") == "measurement":
+                    result["photoRows"] = photo_rows
+                    result["photoMetadata"] = measurement_metadata(image_path)
                 if coord:
                     result.update(coord)
             else:
@@ -2749,6 +2930,136 @@ def run_daemon() -> int:
         # where the process exit event could otherwise beat the final response.
 
     return 0
+
+
+def lcd_reading(gray):
+    """Read dark seven-segment digits in a normalized single-row crop."""
+    import cv2
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (47, 47))
+    contrast = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kernel)
+    threshold, _ = cv2.threshold(contrast, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    threshold = max(threshold, 12)
+    if contrast.max() < 24:
+        return None
+    patterns = ("1110111", "0010010", "1011101", "1011011", "0111010",
+                "1101011", "1101111", "1010010", "1111111", "1111011")
+    readings = []
+    for scale in (1.0, 1.08):
+        mask = cv2.threshold(contrast, threshold * scale, 255, cv2.THRESH_BINARY)[1]
+        joined = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+        stats = cv2.connectedComponentsWithStats(joined)[2][1:]
+        boxes = sorted((x,y,w,h) for x,y,w,h,_ in stats.tolist() if h > 100)
+        if len(boxes) not in (2,3):
+            return None
+        reading = ""
+        for x,y,w,h in boxes:
+            if not (0 < x < x+w < gray.shape[1] and 0 < y < y+h < gray.shape[0]
+                    and 115 <= h <= 205 and .12 <= w/h <= .8):
+                return None
+            digit = cv2.resize(mask[y:y+h,x:x+w], (100,100))
+            if w/h < .32:
+                if min(digit[t:t+20].mean() for t in (15,65)) < 75:
+                    return None
+                reading += "1"
+                continue
+            zones = ((30,0,70,19),(0,26,32,40),(68,18,100,40),(30,40,70,60),
+                     (0,60,32,82),(68,60,100,82),(30,81,70,100))
+            bits = "".join("1" if digit[b:d,a:c].mean() > 60 else "0" for a,b,c,d in zones)
+            if bits == "1110010":
+                bits = "1010010"
+            if bits not in patterns:
+                return None
+            reading += str(patterns.index(bits))
+        readings.append(reading)
+    return readings[0] if readings[0] == readings[1] else None
+
+
+def measurement_rows(engine: Any, path: Path, lines: list[dict]) -> dict[str, str]:
+    """Retry a single, vertically labelled monitor. Never combine multiple displays."""
+    import cv2
+    import numpy as np
+
+    labels = {"高压": 0, "收缩压": 0, "SYS": 0, "低压": 1, "舒张压": 1,
+              "DIA": 1, "脉搏": 2, "心率": 2, "PUL": 2}
+    anchors = {}
+    for line in lines:
+        index = labels.get(line["text"].strip().upper())
+        bounds = line_rect(line)
+        if index is None or not bounds:
+            continue
+        if index in anchors:
+            return {}
+        anchors[index] = bounds
+    if len(anchors) < 2:
+        return {}
+    first, last = min(anchors), max(anchors)
+    step = (anchors[last][1] - anchors[first][1]) / (last - first)
+    if step < 24 or any(abs(rect[2] - anchors[first][2]) > step * .5 or
+                        abs(rect[1] - anchors[first][1] - (i-first)*step) > step*.22
+                        for i, rect in anchors.items()):
+        return {}
+    result = {}
+    with open_image_source(path) as image:
+        targets = dict(anchors)
+        if set(anchors) == {1, 2}:
+            x, y, right, bottom = anchors[1]
+            targets[0] = (x, y-step, right, bottom-step)
+        for index, (_, top, left, _) in targets.items():
+            region = (int(left), int(top-.27*step), int(left+2.1*step), int(top+1.03*step))
+            if min(region) >= 0 and region[2] <= image.width and region[3] <= image.height:
+                gray = np.asarray(image.crop(region).convert("L"))
+                segment = lcd_reading(cv2.resize(gray, (420, 260)))
+                if segment:
+                    result[f"lcd{index}"] = segment
+            if index not in anchors:
+                continue
+            votes = []
+            for width, above, below in ((2.02,.32,.84), (2.15,.25,.76), (2.23,.3,.83),
+                                        (2.05,.2,.83), (2.1,.3,.7), (2.3,.2,.8)):
+                box = (int(left), int(top-above*step), int(left+width*step), int(top+below*step))
+                if box[1] < 0 or box[2] > image.width or box[3] > image.height:
+                    continue
+                crop = np.asarray(image.crop(box).convert("RGB"))
+                pixels = cv2.resize(cv2.cvtColor(crop, cv2.COLOR_RGB2BGR), (520, 220))
+                prediction = engine(pixels, use_det=False, use_cls=False)[0] or []
+                if len(prediction) == 1:
+                    text, score = prediction[0][:2]
+                    if re.fullmatch(r"[0-9]{2,3}", text) and float(score) >= .85:
+                        votes.append(text)
+            if len(votes) >= 2 and len(set(votes)) == 1:
+                result[str(index)] = votes[0]
+    return result
+
+
+def measurement_metadata(path: Path) -> dict[str, str]:
+    from PIL import Image
+    from datetime import datetime
+
+    data = {}
+    try:
+        with Image.open(path) as image:
+            tags = image.getexif()
+            device = " ".join(str(tags.get(key) or "").strip() for key in (271, 272)).strip()
+            if device:
+                data["device"] = device[:120]
+            original = tags.get_ifd(34665).get(36867) or tags.get(36867)
+            for key, value in (("taken", original), ("modified", tags.get(306))):
+                try:
+                    data[key] = datetime.strptime(str(value), "%Y:%m:%d %H:%M:%S").isoformat(timespec="minutes")
+                except ValueError:
+                    continue
+            gps = tags.get_ifd(34853)
+            if gps.get(1) in ("N", "S") and gps.get(3) in ("E", "W"):
+                def coordinate(key, negative):
+                    degrees, minutes, seconds = map(float, gps[key])
+                    return (degrees + minutes / 60 + seconds / 3600) * (-1 if gps[key-1] == negative else 1)
+                lat, lon = coordinate(2, "S"), coordinate(4, "W")
+                if abs(lat) <= 90 and abs(lon) <= 180:
+                    data["gps"] = f"{lat:.6f}, {lon:.6f}"
+    except Exception:
+        # Malformed optional EXIF must not discard readable measurements.
+        pass
+    return data
 
 
 def main() -> int:

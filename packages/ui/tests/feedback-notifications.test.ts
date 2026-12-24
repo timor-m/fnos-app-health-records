@@ -42,3 +42,12 @@ it('feedback notification deep link opens a detail and normal page viewing does 
  expect(mocks.request).toHaveBeenCalledWith('feedback/tickets/B0001?eventPage=1&eventPageSize=10',expect.anything());
  expect(page.text()).toContain('合成反馈');expect(mocks.request.mock.calls.some(c=>c[0].startsWith('notifications/'))).toBe(false);page.unmount();
 });
+it('administrator can open backup settings from an application backup notification',async()=>{
+ mocks.request.mockResolvedValue([{...notice,id:'backup_notice_123',type:'backup',title:'自动备份需要处理',message:'备份空间不足，请检查存储。',feedbackNumber:undefined}]);
+ const page=mount(RemindersPage,options);await flushPromises();expect(page.text()).toContain('应用完整备份');
+ await page.findAll('button').find(b=>b.text()==='备份设置')!.trigger('click');expect(mocks.push).toHaveBeenCalledWith('/me/data');page.unmount();
+});
+it('ordinary users do not see backup notifications',async()=>{
+ mocks.app.session.value.isAdmin=false;mocks.request.mockResolvedValue([{...notice,type:'backup',title:'自动备份需要处理'}]);
+ const page=mount(RemindersPage,options);await flushPromises();expect(page.text()).not.toContain('自动备份需要处理');page.unmount();
+});

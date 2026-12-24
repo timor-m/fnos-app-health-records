@@ -56,7 +56,7 @@ export type BackupSummary = {
   reportCount: number;
   memberCount: number;
   includes: string[];
-  reason: "manual" | "pre_restore";
+  reason: "manual" | "pre_restore" | "scheduled";
   fileCount?: number;
 };
 
@@ -1268,7 +1268,7 @@ export type AppNotification = {
   id: string;
   memberId: string | null;
   reportId: string | null;
-  type: "report_processed" | "report_failed" | "feedback_updated";
+  type: "report_processed" | "report_failed" | "feedback_updated" | "backup";
   feedbackNumber?: string;
   title: string;
   message: string | null;

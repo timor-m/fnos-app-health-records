@@ -136,3 +136,35 @@ test('processing failure display uses public decode code without changing persis
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("image-only uploads skip recognition and preserve receipt mode", () => {
+  const storageDir = mkdtempSync(join(tmpdir(), "health-records-upload-"));
+  process.env.STORAGE_DIR = storageDir;
+  try {
+    const db = getDatabase();
+    db.prepare("INSERT INTO users (id, display_name, is_gateway_admin) VALUES (?, ?, 1)")
+      .run(manager.id, manager.displayName);
+    db.prepare("INSERT INTO users (id, display_name, is_gateway_admin) VALUES (?, ?, 0)")
+      .run(viewer.id, viewer.displayName);
+    db.prepare(`
+      INSERT INTO health_members (id, display_name, relationship, created_by)
+      VALUES ('upload-member', '孩子', 'child', ?)
+    `).run(manager.id);
+    db.prepare(`
+      INSERT INTO member_permissions (member_id, user_id, permission, granted_by)
+      VALUES ('upload-member', ?, 'manager', ?), ('upload-member', ?, 'viewer', ?)
+    `).run(manager.id, manager.id, viewer.id, manager.id);
+
+
+    const files = [{ originalName:'image.png', data:pngBytes(), rotation:0 }];
+    const key = 'image-only-upload-001';
+    const result = createUpload(manager,'upload-member',files,key,{imageOnly:true});
+    assert.equal(result.jobCount,1);
+    assert.throws(()=>createUpload(manager,'upload-member',files,key));
+    assert.throws(()=>createUpload(manager,'upload-member',[{originalName:'image.jpg',data:Buffer.from('%PDF-1.4\n%%EOF'),rotation:0}],undefined,{imageOnly:true}));
+    assert.deepEqual(db.prepare('SELECT job_type FROM processing_jobs').all().map(row => (row as any).job_type),['thumbnail']);
+  } finally {
+    closeDatabaseForTests();
+    rmSync(storageDir,{recursive:true,force:true});
+  }
+});

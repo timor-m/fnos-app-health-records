@@ -1,4 +1,12 @@
 <script setup lang="ts">
+import { classifyPhoto } from '../utils/classify-photo';
+import type { PhotoPreview } from '../../../shared/measurement-photo';
+import MeasurementPhotoImport from './MeasurementPhotoImport.vue';
+import QuickCamera from './QuickCamera.vue';
+import {useInPageCamera} from '../utils/host-layout';
+const inPageCamera=ref(false);
+import { useCameraReturn } from "../composables/useCameraReturn";
+import { useCameraFailureToast } from "../composables/useCameraFailureToast";
 import { computed, nextTick, onDeactivated, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
 import { useScrollLock } from '../composables/useScrollLock';
@@ -34,17 +42,27 @@ const menuId = `quick-add-${props.placement}`;
 useScrollLock(computed(() => open.value && props.placement === 'inline'));
 
 const app = useAppContext();
+const cameraFailure=useCameraFailureToast();
 const toast = useToast();
 const camera = ref<HTMLInputElement | null>(null);
 const photo = shallowRef<{ memberId: string; file: File; key: string } | null>(null);
 const photoBusy = ref(false);
 const photoProgress = ref(0);
 const photoError = ref('');
+const classified = shallowRef<PhotoPreview>();
+const checking = ref(false);
+const asMeasurement = ref(false);
+const reviewing = ref(false);
+useScrollLock(reviewing);
 let cameraMemberId = '';
+const cameraReturn=useCameraReturn(()=>toast.show('未收到拍摄照片，请重新拍照，或通过“上传资料”选择照片上传。',6000));
 let mounted = true;
 const photoGuard = useUnsavedRecord(() => photo.value?.key || '', photoBusy, () => props.placement === 'mobile');
 
-watch(() => props.placement === 'mobile' ? [app.selectedMemberId.value, app.session.value?.id, props.canManage] : [], () => {
+watch([() => app.selectedMemberId.value, () => app.session.value?.id, () => props.canManage, () => props.placement], () => {
+  inPageCamera.value=false;
+  cameraReturn.clear();
+  reviewing.value=false; classified.value=undefined; checking.value=false;
   cameraMemberId = '';
   photo.value = null;
   photoError.value = '';
@@ -54,14 +72,27 @@ watch(() => props.placement === 'mobile' ? [app.selectedMemberId.value, app.sess
 function takePhoto() {
   if (!props.canManage || props.disabled || photoBusy.value || photo.value || !app.selectedMemberId.value) return;
   cameraMemberId = app.selectedMemberId.value;
-  camera.value?.click();
+  if(useInPageCamera(navigator.userAgent)){
+    close();inPageCamera.value=true;return;
+  }
+  if(cameraFailure.blocked())return;
+  if(!camera.value){cameraFailure.show();return;}
+  cameraReturn.begin(camera.value);
+  try{camera.value.click();}catch{cameraReturn.clear();cameraFailure.show();}
 }
 
 async function pickPhoto(event: Event) {
   const input = event.target as HTMLInputElement;
+  if(cameraReturn.duplicate(input))return;
   const file = input.files?.[0];
-  input.value = '';
-  if (!file || photoBusy.value || !props.canManage || props.disabled || !cameraMemberId || cameraMemberId !== app.selectedMemberId.value) return;
+  cameraReturn.clear();
+  if(!file)return;
+  await acceptPhoto(file);
+}
+async function acceptPhoto(file:File){
+  inPageCamera.value=false;
+  if (photoBusy.value || checking.value || photo.value) return;
+  if(!props.canManage || props.disabled || !cameraMemberId || cameraMemberId !== app.selectedMemberId.value){toast.show('成员或权限已变化，请重新拍照后上传',5000);return;}
   close();
   photoError.value = '';
   if (!/\.(heic|heif|jpe?g|png|webp)$/i.test(file.name) && !/^image\/(heic|heif|jpeg|png|webp)$/i.test(file.type)) {
@@ -74,8 +105,20 @@ async function pickPhoto(event: Event) {
   }
   try {
     photo.value = { memberId: cameraMemberId, file, key: createUuid() };
+    const current = photo.value;
+    checking.value = true;
+    const preview = await classifyPhoto(file, current.memberId).catch(() => undefined);
+    if (!mounted || current !== photo.value) return;
+    checking.value = false;
+    classified.value = preview;
+    if (props.disabled || preview?.classification !== 'report') {
+      asMeasurement.value = preview?.classification === 'measurement';
+      reviewing.value = true;
+      return;
+    }
     await uploadPhoto();
   } catch {
+    checking.value = false;
     photoError.value = '无法准备上传，请通过“上传资料”重试';
   }
 }
@@ -83,6 +126,7 @@ async function pickPhoto(event: Event) {
 async function uploadPhoto() {
   const current = photo.value;
   if (!current || photoBusy.value || !props.canManage || props.disabled || current.memberId !== app.selectedMemberId.value) return;
+  reviewing.value = false;
   photoBusy.value = true;
   photoProgress.value = 0;
   photoError.value = '';
@@ -101,11 +145,14 @@ async function uploadPhoto() {
   } catch (cause) {
     if (mounted && photo.value === current) photoError.value = cause instanceof Error ? cause.message : '上传失败，请重试';
   } finally {
-    if (mounted) photoBusy.value = false;
+    if (mounted) { photoBusy.value = false;if(!photo.value&&camera.value)camera.value.value=''; }
   }
 }
 
 function dismissPhoto() {
+  reviewing.value = false;
+  classified.value = undefined;
+  if (camera.value) camera.value.value = '';
   if (photoBusy.value) return;
   photo.value = null;
   photoError.value = '';
@@ -211,21 +258,36 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
+watch([()=>props.routeKey,()=>props.disabled],()=>{inPageCamera.value=false;});
 watch(() => props.routeKey, () => close());
 watch(() => props.placement, () => close());
 watch(() => props.disabled, disabled => { if(disabled)close(); });
 watch(() => props.canManage, allowed => { if (!allowed) close(); });
 onMounted(() => window.addEventListener('keydown', onKeydown));
-onDeactivated(() => close());
+onDeactivated(() => {inPageCamera.value=false;close();});
 onUnmounted(() => { mounted = false; window.removeEventListener('keydown', onKeydown); removePositionListeners(); });
 </script>
 
 <template>
   <div class="quick-add" :class="`quick-add--${placement}`">
-    <input v-if="placement === 'mobile'" ref="camera" type="file" accept="image/*" capture="environment" hidden aria-label="快速拍摄单张报告" @change="pickPhoto" />
+    <input v-if="placement === 'mobile'" ref="camera" type="file" accept="image/*" capture="environment" hidden aria-label="快速拍照" @cancel="cameraReturn.clear()" @change="pickPhoto" />
     <Teleport to="body">
-      <div v-if="placement === 'mobile' && (photoBusy || photoError)" class="quick-photo-status" :role="photoError ? 'alert' : 'status'">
-        <template v-if="photoBusy">{{ photoProgress < 100 ? `正在上传照片 ${photoProgress}%` : '正在保存照片…' }}</template>
+      <div v-if="reviewing && photo" class="measurement-review-overlay" role="dialog" aria-modal="true" aria-label="核对测量照片">
+        <div class="measurement-review-body">
+          <template v-if="!asMeasurement">
+            <p>{{ classified ? '照片类型不确定，请核对后保存' : '本地识别失败，请选择照片类型' }}</p>
+            <button class="primary-button" type="button" @click="uploadPhoto">按报告资料上传</button>
+            <button class="soft-action-button" type="button" @click="asMeasurement=true">核对测量照片</button>
+            <button class="soft-action-button" type="button" @click="dismissPhoto">取消</button>
+          </template>
+          <MeasurementPhotoImport v-else @report="uploadPhoto" :initial-preview="classified" :member-id="photo.memberId" :related-records="[]" :initial-file="photo.file" @close="dismissPhoto" @saved="dismissPhoto(); toast.show('测量已保存')" />
+        </div>
+      </div>
+      <QuickCamera v-if="inPageCamera" staged @close="inPageCamera=false" @confirm="acceptPhoto" />
+      <div v-if="placement === 'mobile' && (checking || photoBusy || photoError || cameraReturn.pending.value)" class="quick-photo-status" :role="photoError ? 'alert' : 'status'">
+        <template v-if="cameraReturn.pending.value">等待拍照返回…</template>
+        <template v-else-if="checking">正在本地识别照片…</template>
+        <template v-else-if="photoBusy">{{ photoProgress < 100 ? `正在上传照片 ${photoProgress}%` : '正在保存照片…' }}</template>
         <template v-else>{{ photoError }}<button v-if="photo && canManage && !disabled" type="button" @click="uploadPhoto">重试上传</button><button type="button" @click="dismissPhoto">{{ photo ? '放弃上传' : '关闭' }}</button></template>
       </div>
     </Teleport>
@@ -244,7 +306,7 @@ onUnmounted(() => { mounted = false; window.removeEventListener('keydown', onKey
       <div ref="panel" :id="menuId" class="quick-add-panel" :class="{'quick-add-panel--inline':placement==='inline'}" :style="panelStyle" role="menu" aria-label="新增记录类型">
         <button v-if="placement === 'mobile'" type="button" class="quick-add-entry quick-photo-entry" role="menuitem" :disabled="photoBusy || !!photo" @click="takePhoto">
           <span class="quick-add-entry-icon"><Camera :size="28" /></span>
-          <span class="quick-add-entry-copy"><strong>快速拍照</strong><small>单张报告，拍照确认后直接上传</small></span>
+          <span class="quick-add-entry-copy"><strong>快速拍照</strong><small>自动区分报告与测量照片</small></span>
           <ChevronRight :size="16" class="quick-add-chevron" />
         </button>
         <button v-if="processId||relatedRecord" type="button" class="quick-add-entry quick-add-associate" role="menuitem" @click="close();emit('associate')"><span class="quick-add-entry-icon"><Link2 :size="24"/></span><span class="quick-add-entry-copy"><strong>{{processId?'添加记录':'关联历程'}}</strong><small>{{processId?'选择已有记录加入当前历程':'选择相关记录，形成或加入健康历程'}}</small></span><ChevronRight :size="16"/></button>
@@ -274,4 +336,10 @@ button.quick-add-entry:not(.is-disabled){width:100%;border:0;background:none;fon
 .quick-add.quick-add--inline{z-index:6}.quick-add--inline .quick-add-trigger{display:flex;align-items:center;gap:5px;min-height:32px;padding:5px 10px;background:var(--brand-softer);border-radius:var(--radius-s);font-size:12px;font-weight:500}.quick-add--inline .quick-add-panel{left:0;top:calc(100% + 6px);z-index:5}.quick-add-associate{width:100%;border:0;background:none;font:inherit;text-align:left;cursor:pointer}
 
 .quick-add{position:relative;min-width:0;z-index:1}.quick-add-trigger{border:0;background:none;cursor:pointer;color:var(--brand-strong);font:inherit;font-weight:600}.quick-add-trigger:disabled{opacity:.45;cursor:not-allowed}.quick-add-icon{display:grid;place-items:center}.quick-add-backdrop{position:fixed;inset:0;background:rgba(24,24,22,.22);z-index:4}.quick-add-backdrop--mobile{z-index:29}.quick-add-panel{position:absolute;z-index:1;width:min(330px,calc(100vw - 24px));padding:10px;border:1px solid var(--line);border-radius:18px;background:var(--surface);box-shadow:var(--shadow-l)}.quick-add-entry{display:flex;align-items:center;gap:12px;min-height:62px;padding:10px;border-radius:12px;color:var(--ink);text-decoration:none}.quick-add-entry:hover,.quick-add-entry:focus-visible{background:var(--brand-softer);outline:none}.quick-add-entry-icon{flex:0 0 auto;display:grid;place-items:center;width:38px;height:38px;}.quick-add-entry-copy{flex:1;display:grid;gap:3px;min-width:0}.quick-add-entry-copy strong{font-size:14px}.quick-add-entry-copy small{font-size:12px;color:var(--muted)}.quick-add-chevron{color:var(--muted)}.quick-add-entry.is-disabled{width:100%;border:0;background:none;font:inherit;text-align:left;opacity:.45;cursor:not-allowed}.quick-add-entry.is-disabled:hover{background:none}.quick-add--desktop .quick-add-trigger{display:flex;align-items:center;gap:9px;min-height:38px;width:100%;padding:0 10px;border-radius:10px;text-align:left;font-size:14px}.quick-add--desktop .quick-add-trigger:hover,.quick-add--desktop .quick-add-trigger.is-open{background:var(--brand-soft)}.quick-add--desktop .quick-add-icon{width:26px;height:26px;border-radius:50%;background:var(--brand-gradient);color:#fff}.quick-add--desktop .quick-add-panel{left:calc(100% + 12px);top:0}.quick-add--mobile{position:relative;z-index:2;display:grid;place-items:center}.quick-add--mobile .quick-add-trigger{position:absolute;left:50%;top:-16px;display:grid;place-items:center;width:62px;height:62px;padding:0;border-radius:50%;transform:translateX(-50%);color:#fff}.quick-add--mobile .quick-add-icon{width:62px;height:62px;border-radius:50%;background:var(--brand-gradient);color:#fff;box-shadow:0 3px 8px rgba(14,124,107,.22);transition:transform .12s}.quick-add--mobile .quick-add-trigger:active .quick-add-icon{transform:scale(.94)}.quick-add--mobile .quick-add-panel{left:50%;bottom:calc(100% + 26px);transform:translateX(-50%)}
+</style>
+
+<style scoped>
+.quick-add--mobile .quick-add-panel { max-height:calc(100vh - 125px); max-height:calc(100dvh - 125px); overflow-y:auto; }
+.measurement-review-overlay { position:fixed; inset:0; z-index:130; display:grid; place-items:center; background:rgb(0 0 0 / 45%); }
+.measurement-review-body { width:min(92vw,520px); max-height:85vh; max-height:85dvh; overflow:auto; padding:18px; border-radius:16px; background:var(--surface); color:var(--ink); }
 </style>

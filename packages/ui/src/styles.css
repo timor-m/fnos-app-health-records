@@ -71,6 +71,10 @@
   --mobile-topbar-height: 0px;
 }
 
+/* The fnOS Android native titlebar already owns the top inset. Keep bottom
+   gesture padding and browser/iOS safe areas unchanged. */
+:root[data-fnos-native-topbar="true"] { --safe-top: 0px; }
+
 * { box-sizing: border-box; }
 html, body, #app { min-height: 100%; margin: 0; }
 /* 弹层锁定 body 滚动时滚动条消失会导致内容横向位移，预留滚动条槽避免抖动 */
@@ -172,7 +176,7 @@ h1, h2, h3, p, dl, dt, dd { margin: 0; }
 .boot-maintenance-error { max-width: 480px; color: var(--danger); font-size: 12px; line-height: 1.6; }
 
 .toast {
-  position: fixed; left: 50%; bottom: 40px; z-index: 90;
+  position: fixed; left: 50%; bottom: 40px; z-index: 200;
   /* left:50% 下 auto 宽度的 shrink-to-fit 可用宽只剩 50vw，12 字以上的提示会被挤出
      第二行；显式 max-content 后宽度按内容取，只有超过屏宽 90% 才换行 */
   width: max-content; max-width: 90vw;
@@ -1147,6 +1151,16 @@ h1, h2, h3, p, dl, dt, dd { margin: 0; }
 .processing-card > .section-title-row > .section-title-actions { width: 100%; min-width: 0; display: flex; justify-content: flex-start; flex-wrap: wrap; gap: 8px; }
 .processing-card > .section-title-row > .section-title-actions > button { flex: 0 0 auto; white-space: nowrap; font-size: 12px; }
 .ai-result-card { align-content: start; }
+/* Keep result actions from squeezing the title into a narrow column, including
+   report panels whose width is smaller than the viewport. */
+.ai-result-card > .section-title-row { flex-wrap: wrap; }
+.ai-result-card > .section-title-row > div:first-child { flex: 1 1 220px; min-width: 0; }
+.ai-result-card > .section-title-row h4 { white-space: nowrap; }
+.ai-result-card > .section-title-row p { line-height: 1.6; overflow-wrap: break-word; }
+.ai-result-card > .section-title-row > .section-title-actions {
+  flex: 0 1 auto; min-width: 0; max-width: 100%; flex-wrap: wrap; justify-content: flex-start;
+}
+.ai-result-card > .section-title-row > .section-title-actions > button { flex: 0 0 auto; white-space: nowrap; }
 .ai-content { width: 100%; display: grid; gap: 12px; }
 .ai-section-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
 .ai-section-grid article, .ai-long-text article {
@@ -1359,12 +1373,13 @@ h1, h2, h3, p, dl, dt, dd { margin: 0; }
   .observation-all-body .observation-list article { padding-right: 48px; }
   .observation-all-body .observation-edit-button.observation-delete-button { top: 44px; right: 8px; }
 }
-@media (min-width: 761px) {
-  .observation-all-body .observation-title > .observation-source-label {
-    position: absolute; top: 10px; right: 84px; max-width: 96px;
-    overflow: hidden; text-align: right; text-overflow: ellipsis;
-  }
+.observation-all-body .observation-list article { grid-template-columns: minmax(0, 1fr); }
+.observation-all-body .observation-title { flex-wrap: wrap; }
+.observation-all-body .observation-title > .observation-source-label {
+  flex-basis: 100%; white-space: normal; overflow-wrap: anywhere;
 }
+.observation-all-body .observation-list article > p { grid-column: 1; grid-row: auto; white-space: normal; overflow-wrap: anywhere; }
+.observation-all-body .observation-meta { grid-column: 1; }
 .observation-list article.is-selected { box-shadow: inset 3px 0 0 var(--brand), var(--shadow-s); background: var(--brand-softer); }
 .observation-list article em.observation-manual-chip {
   margin-left: 7px; padding: 2px 6px; background: var(--brand-soft); color: var(--brand-strong);
@@ -1408,7 +1423,7 @@ h1, h2, h3, p, dl, dt, dd { margin: 0; }
 .job-progress-compact { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
 .job-progress-compact strong { color: var(--brand-strong); font-size: 12px; }
 .processing-details { width: 100%; display: grid; gap: 8px; }
-.runtime-warning.compact { width: 100%; }
+.runtime-warning.compact { width: 100%; min-width: 0; }
 .processing-recovery-notice {
   width: 100%; padding: 12px 14px; border-radius: var(--radius-m); background: var(--danger-soft); color: var(--danger);
   display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 10px;
@@ -1739,6 +1754,29 @@ h1, h2, h3, p, dl, dt, dd { margin: 0; }
 .runtime-warning span { color: var(--muted); font-size: 12px; }
 .runtime-warning a { min-height: 36px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; display: inline-flex; align-items: center; }
 .runtime-warning a:hover { background: var(--amber-soft); }
+.runtime-warning > .runtime-warning-actions { flex: 0 1 auto; min-width: 0; max-width: 100%; display: flex; align-items: center; flex-wrap: nowrap; gap: 4px; }
+.runtime-warning-actions > button { flex: 1 1 auto; min-width: 0; white-space: nowrap; }
+.runtime-warning.compact > button,
+.runtime-warning-actions > button {
+  min-height: 36px; max-width: 100%; padding: 7px 12px; border: 0; border-radius: 999px;
+  background: var(--surface); color: var(--brand-strong); font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.runtime-warning.compact > button:disabled,
+.runtime-warning-actions > button:disabled { opacity: .55; cursor: wait; }
+.runtime-warning-actions > button { padding-inline: 5px; font-size: 11px; letter-spacing: -.2px; }
+@media (max-width: 760px), (pointer: coarse) {
+  .runtime-warning.compact { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: start; gap: 8px 10px; }
+  .runtime-warning.compact > svg { grid-column: 1; grid-row: 1; margin-top: 2px; }
+  .runtime-warning.compact > div { grid-column: 2; overflow-wrap: anywhere; }
+  .runtime-warning.compact strong { line-height: 1.5; }
+  .runtime-warning.compact span { line-height: 1.6; }
+  .runtime-warning.compact > .runtime-warning-actions { grid-column: 1 / -1; width: 100%; justify-content: flex-start; }
+  .runtime-warning.compact > button,
+  .runtime-warning.compact > a { grid-column: 2; justify-self: start; margin-left: 0; }
+  .runtime-warning.compact > button,
+  .runtime-warning.compact > a,
+  .runtime-warning.compact .runtime-warning-actions > button { min-height: 44px; white-space: nowrap; text-align: center; }
+}
 
 .failed-job-list { border-top: 1px solid var(--line); }
 .failed-job-list article { min-height: 60px; padding: 12px 0; display: flex; align-items: center; gap: 10px; color: var(--danger); }
@@ -2827,7 +2865,9 @@ input[type="date"]::-webkit-calendar-picker-indicator { opacity: .5; cursor: poi
 }
 
 /* ---------- 移动端适配 ---------- */
-@media (max-width: 760px) {
+/* Some mobile hosts expose a desktop-sized viewport; primary touch input still
+   needs the touch navigation shell. Do not rely on Android UA sniffing. */
+@media (max-width: 760px), (hover: none) and (pointer: coarse) {
   :root { --mobile-topbar-height: calc(58px + var(--safe-top)); }
   .app-shell { display: block; }
   .sidebar { display: none; }
@@ -4170,6 +4210,7 @@ input[type="date"]::-webkit-calendar-picker-indicator { opacity: .5; cursor: poi
 .reprocess-notice.is-warning { background: var(--amber-soft); color: var(--amber); }
 .reprocess-notice > svg { align-self: start; margin-top: 2px; }
 .reprocess-notice > div { min-width: 0; display: grid; gap: 3px; }
+.reprocess-notice > .reprocess-notice-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .reprocess-notice strong { color: var(--ink); font-size: 14px; }
 .reprocess-notice p { color: var(--ink-2); font-size: 12px; line-height: 1.55; }
 .reprocess-notice button {
@@ -4183,6 +4224,7 @@ input[type="date"]::-webkit-calendar-picker-indicator { opacity: .5; cursor: poi
 }
 @media (max-width: 760px) {
   .reprocess-notice { grid-template-columns: 22px minmax(0, 1fr); }
+  .reprocess-notice > .reprocess-notice-actions { grid-column: 2; justify-self: start; }
   .reprocess-notice button { grid-column: 2; justify-self: start; }
 }
 .processing-current-batch { width: 100%; display: grid; gap: 4px; }
@@ -4549,3 +4591,33 @@ input[type="date"]::-webkit-calendar-picker-indicator { opacity: .5; cursor: poi
   .trend-review-toggle, .trend-review-popover .trend-excluded-point > button { min-height: 32px; }
   .trend-review-popover { overscroll-behavior: contain; }
 }
+
+.runtime-warning.candidate-review-complete { background: var(--green-ok-soft); color: var(--green-ok); }
+
+.original-viewer.is-embedded { position: relative; inset: auto; z-index: auto; width: 100%; height: 100%; min-height: 220px; border-radius: 12px; overflow: hidden; }
+.original-viewer.is-embedded .original-viewer-header { min-height: 44px; padding: 8px; gap: 6px; flex-wrap: wrap; }
+.original-viewer.is-embedded .original-viewer-actions { flex-wrap: wrap; gap: 4px; }
+.original-viewer.is-embedded .original-viewer-footer { min-height: 28px; padding: 4px 8px; }
+
+.toast button { pointer-events:auto; margin-left:12px; padding:4px 8px; border:0; border-radius:6px; background:transparent; color:inherit; font:inherit; font-weight:700; text-decoration:underline; }
+.observation-all-backdrop.candidate-editor-underlay { visibility:hidden; pointer-events:none; }
+.candidate-review-editor > .observation-editor-host.observation-add-backdrop { position:static; inset:auto; width:100%; height:100%; padding:0; background:none; pointer-events:auto; }
+.candidate-review-editor .observation-edit-panel.observation-add-modal { width:100%; height:100%; border:0; border-radius:0; box-shadow:none; padding:16px; }
+.candidate-review-editor .observation-add-modal > header { display:none; }
+
+.original-viewer.is-embedded { grid-template-rows:auto minmax(0,1fr); }
+.original-viewer.is-embedded .original-viewer-footer { display:none; }
+
+/* In-panel report viewing uses the surrounding application surface, not the
+   full-screen lightbox's dark backdrop or reserved page-navigation gutters. */
+.original-viewer.is-embedded { background:var(--fill-2); color:var(--ink); border-radius:0; }
+.original-viewer.is-embedded .original-viewer-stage { padding:0; }
+.original-viewer.is-embedded .original-viewer-header { background:var(--surface); border-bottom:1px solid var(--line); padding:4px 6px; min-height:44px; }
+.original-viewer.is-embedded .original-viewer-header>div:first-child { width:auto; flex:1 1 auto; }
+.original-viewer.is-embedded .original-viewer-header span { color:var(--muted); }
+.original-viewer.is-embedded .original-viewer-actions { display:flex; width:auto; order:initial; gap:2px; flex-wrap:wrap; }
+.original-viewer.is-embedded .original-viewer-actions button { width:32px; height:36px; border-radius:10px; background:transparent; color:var(--ink-2); }
+.original-viewer.is-embedded .original-viewer-actions button:hover:not(:disabled) { background:var(--fill-3); }
+.original-viewer.is-embedded .original-viewer-actions>span { min-width:36px; color:var(--muted); }
+.original-viewer.is-embedded .original-viewer-canvas img { border-radius:0; box-shadow:none; }
+.original-viewer.is-embedded .viewer-image-frame { border-radius:0; box-shadow:none; }

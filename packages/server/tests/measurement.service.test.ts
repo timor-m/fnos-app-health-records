@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { closeDatabaseForTests, getDatabase } from '../database/client';
@@ -190,4 +190,51 @@ test('measurement oxygen stores SpO2 and appears in trends', () => fixture(() =>
   const spo2 = trends.find((item) => item.indicatorKey === 'vital_spo2');
   assert.ok(spo2);
   assert.equal(spo2!.points.some((point) => (point as { sourceKind?: string }).sourceKind === 'measurement'), true);
+}));
+
+test('photo snapshots survive edits, rollback, restart and cascade on permanent removal', () => fixture(() => {
+  const db = getDatabase();
+  const input = {
+    memberId: 'member', channel: 'import', recordedAt: '2025-01-01T10:00',
+    samples: [{ canonicalKey: 'vital_pulse', value: 76 }],
+  };
+  const preview = { time: '', metadata: { taken: '2025-01-01T09:00' }, values: { vital_pulse: 75 } };
+  const ordinary = createMeasurement(manager, { ...input, photoHistory: [preview] });
+  assert.deepEqual(ordinary.photoHistory, []);
+  const created = createMeasurement(manager, input, preview);
+  assert.deepEqual(created.photoHistory?.map(h => h.items[0].numericValue), [75,76]);
+  const edited = updateMeasurement(manager, created.id, {
+    revision: 1, note: '编辑备注', recordedAt: '2025-01-01T10:10',
+    samples: [{ canonicalKey: 'vital_pulse', value: 77 }],
+  });
+  assert.equal(edited.photoHistory?.[2].noteChanged, true);
+  assert.equal(edited.photoHistory?.[0].taken, preview.metadata.taken);
+  assert.throws(() => updateMeasurement(manager, created.id, { revision: 1 }), /刷新/);
+  db.exec("CREATE TRIGGER history_failure BEFORE INSERT ON measurement_photo_history BEGIN SELECT RAISE(ABORT,'history failure'); END");
+  assert.throws(() => updateMeasurement(manager, created.id, { revision: 2, note: '变更' }), /history failure/);
+  assert.throws(() => createMeasurement(manager, input, preview), /history failure/);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM measurement_sessions').get()!.n, 2);
+  closeDatabaseForTests();
+  const restored = getMeasurement(manager, created.id);
+  assert.equal(restored.note, '编辑备注');
+  assert.equal(restored.revision, 2);
+  assert.deepEqual(restored.photoHistory?.map(h => h.items[0].numericValue), [75,76,77]);
+  assert.throws(() => getMeasurement({...manager, id:'other', isGatewayAdmin:false}, created.id));
+  getDatabase().prepare('DELETE FROM measurement_sessions WHERE id=?').run(created.id);
+  assert.equal(getDatabase().prepare('SELECT count(*) AS n FROM measurement_photo_history').get()!.n, 0);
+}));
+
+test('existing database gets a backup before adding photo history exactly once', () => fixture(() => {
+  const db = getDatabase();
+  const created = createMeasurement(manager, { memberId:'member', channel:'import', recordedAt:'2025-01-01',
+    samples:[{canonicalKey:'vital_pulse',value:75}] });
+  db.exec('DROP TABLE measurement_photo_history');
+  closeDatabaseForTests();
+  const backups = join(process.env.STORAGE_DIR!, 'backups/db');
+  assert.deepEqual(getMeasurement(manager, created.id).photoHistory, []);
+  const count = readdirSync(backups).length;
+  assert.ok(count > 0);
+  closeDatabaseForTests();
+  assert.equal(getMeasurement(manager,created.id).items.length,1);
+  assert.equal(readdirSync(backups).length,count);
 }));

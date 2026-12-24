@@ -1,5 +1,6 @@
 import { createApp } from "vue";
 import App from "./App.vue";
+import { hasAndroidFnosTitlebar } from "./utils/host-layout";
 import router from "./router";
 import { useToast } from "./composables/useToast";
 import { describeTechnical } from "./utils/error";
@@ -13,6 +14,9 @@ if ("scrollRestoration" in window.history) {
   window.history.scrollRestoration = "manual";
 }
 
+// The Android fnOS app already places this viewport below its native titlebar.
+// Apply before mounting so the header and sticky offsets agree on the first frame.
+if(hasAndroidFnosTitlebar(navigator.userAgent))document.documentElement.dataset.fnosNativeTopbar='true';
 const app = createApp(App);
 
 /* 全局兜底：任何漏网的同步渲染错误或未捕获 rejection 都留痕并提示，杜绝“点了没反应” */

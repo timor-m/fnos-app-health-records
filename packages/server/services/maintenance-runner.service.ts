@@ -1,3 +1,4 @@
+import { backupSnapshotActive } from '../utils/backup-state';
 import {createReportReferenceRuleReader,deriveReviewedDisplayFlag} from './observation-reference-rules.service';
 import {purgeExpiredHealthProcesses} from './health-process-trash.service';
 import { purgeExpiredVaccinations, purgeExpiredStandaloneRecords } from './health-record-trash.service';
@@ -197,6 +198,7 @@ function duplicateOperationTimeoutMinutes() {
 
 export async function runMaintenanceCycle() {
   if (running) return { skipped: true as const };
+  if (backupSnapshotActive()) return { skipped: true as const };
   if (getAppConfig().storageError || storageMigrationPaused()) { maintenanceFailed(); return { skipped: true as const }; }
   running = true;
   maintenanceRunning(true);

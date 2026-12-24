@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DOMWrapper, flushPromises, mount } from "@vue/test-utils";
 import { ref } from "vue";
+import {createMemoryHistory,createRouter} from 'vue-router';
+import {takeFeedbackDraft} from '../src/utils/feedback-service';
 
 const confirmAsk = vi.hoisted(() => vi.fn());
+vi.mock('../src/utils/report-feedback',async importOriginal=>({...await importOriginal<typeof import('../src/utils/report-feedback')>(),prepareReportFeedbackImage:vi.fn(async()=>new File(['pixels'],'feedback-page-1.png',{type:'image/png'}))}));
 vi.mock("../src/composables/useAppContext", () => ({
   useAppContext: () => ({
     session: ref({ authenticated: true, id: "user-admin", displayName: "管理员", isAdmin: false }),
@@ -89,6 +92,7 @@ async function mountReview(reviewObservationId: string) {
 }
 
 beforeEach(() => {
+  takeFeedbackDraft();
   confirmAsk.mockReset();
   fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input).replace('?includeDuplicateCandidates=false', '');
@@ -110,6 +114,102 @@ afterEach(() => {
 function referenceInput(wrapper:ReturnType<typeof mount>,label:string) {
   return wrapper.findAll('.observation-extra-fields label').find(node=>node.find('span').text()===label)!.get('input');
 }
+
+it('offers feedback only in the warning actions, auto-attaches pages and stays on the report',async()=>{
+  const router=createRouter({history:createMemoryHistory(),routes:[{path:'/',component:{template:'<div />'}},{path:'/me/feedback',component:{template:'<div />'}}]});
+  await router.push('/');await router.isReady();
+  fetchMock.mockImplementation(async(input:RequestInfo|URL)=>{
+    const url=String(input).replace('?includeDuplicateCandidates=false','');
+    if(url.endsWith('/api/reports/r1'))return jsonResponse({...detailPayload,pages:[{id:'page-one',pageNumber:1,mimeType:'image/png',rotation:0}]});
+    if(url.includes('jobs'))return jsonResponse([{id:'ai',reportId:'r1',jobType:'ai_extract',status:'completed',createdAt:'2026-01-01',batchId:'batch',batchKind:'manual_ai',batchStartedAt:'2026-01-01',batchSequence:1,unmatchedCandidates:3}]);
+    return jsonResponse([]);
+  });
+  const wrapper=mount(ReportDetail,{attachTo:document.body,props:{reportId:'r1',variant:'panel'},global:{plugins:[router],stubs:{ReportNotesPanel:true}}});
+  try{
+    await flushPromises();await flushPromises();
+    const entry=wrapper.get('.runtime-warning-actions [title="反馈识别问题"]');
+    const reportNode=wrapper.get('.preview-stack').element;
+    expect(wrapper.find('.report-detail-toolbar [title="反馈识别问题"]').exists()).toBe(false);
+    await entry.trigger('click');await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe('/');
+    expect(entry.text()).toBe('反馈识别问题');
+    const draft=wrapper.findComponent({name:'FeedbackSettingsPage'}).props('composeDraft');expect(draft?.category).toBe('problem');
+    expect(draft?.title).toBe('【报告识别】指标解析不完整');
+    expect(draft?.description).toContain('当前已保存 1 项指标');
+    expect(draft?.description).not.toContain(observation.itemName);
+    expect(draft?.description).not.toContain(observation.resultText);
+    expect(draft&&'reportSource' in draft?draft.reportSource?.pages:undefined).toHaveLength(1);
+    expect(document.querySelectorAll('.feedback-overlay .attachment-tile')).toHaveLength(1);
+    expect(callsTo('/preview')).toHaveLength(1);
+    expect(callsTo('/feedback/upload')).toHaveLength(0);
+    await new DOMWrapper(document.body).get('[aria-label="关闭反馈弹窗"]').trigger('click');await flushPromises();
+    expect(document.querySelector('.feedback-overlay')).toBeNull();
+    expect(router.currentRoute.value.fullPath).toBe('/');
+    expect(wrapper.get('.report-card-title').text()).toBe(detailPayload.title);
+    expect(wrapper.get('.preview-stack').element).toBe(reportNode);
+  }finally{wrapper.unmount();takeFeedbackDraft();}
+});
+
+it.each([
+  {name:'OCR failure',status:'failed',jobType:'ocr',pipelineVersion:undefined,pages:true},
+  {name:'AI failure with saved results',status:'ready',jobType:'ai_extract',pipelineVersion:undefined,pages:true},
+  {name:'failed reprocessing',status:'ready',jobType:'ai_extract',pipelineVersion:'manual-reprocess-v1',pages:true},
+  {name:'failed report without task records or available pages',status:'failed',jobType:null,pipelineVersion:undefined,pages:false}
+])('offers in-place feedback for $name with a failure template',async fixture=>{
+  const router=createRouter({history:createMemoryHistory(),routes:[{path:'/',component:{template:'<div />'}}]});
+  await router.push('/');await router.isReady();
+  fetchMock.mockImplementation(async(input:RequestInfo|URL)=>{
+    const url=String(input).replace('?includeDuplicateCandidates=false','');
+    if(url.endsWith('/api/reports/r1'))return jsonResponse({...detailPayload,status:fixture.status,pages:fixture.pages?[{id:'page-one',pageNumber:1,mimeType:'image/png',rotation:0}]:[]});
+    if(url.includes('jobs'))return jsonResponse(fixture.jobType?[{id:'failed-task',reportId:'r1',jobType:fixture.jobType,status:'failed',pipelineVersion:fixture.pipelineVersion,errorCode:'AI_INVALID_JSON',errorMessage:'synthetic-private-error',createdAt:'2026-01-01',batchId:'batch',batchKind:'manual_ai',batchStartedAt:'2026-01-01',batchSequence:1}]:[]);
+    return jsonResponse([]);
+  });
+  const wrapper=mount(ReportDetail,{attachTo:document.body,props:{reportId:'r1',variant:'panel'},global:{plugins:[router],stubs:{ReportNotesPanel:true}}});
+  try{
+    await flushPromises();await flushPromises();
+    const entry=wrapper.get('.reprocess-notice [title="反馈识别问题"]');
+    expect(wrapper.findAll('[title="反馈识别问题"]')).toHaveLength(1);
+    expect(wrapper.find('.report-detail-toolbar [title="反馈识别问题"]').exists()).toBe(false);
+    await entry.trigger('click');await flushPromises();await flushPromises();
+    const draft=wrapper.findComponent({name:'FeedbackSettingsPage'}).props('composeDraft');
+    expect(draft.title).toBe('【报告识别】识别失败');expect(draft.description).toContain('识别或 AI 整理失败');
+    expect(draft.description).not.toContain('synthetic-private-error');expect(draft.description).not.toContain(observation.itemName);
+    expect(document.querySelectorAll('.feedback-overlay .attachment-tile')).toHaveLength(fixture.pages?1:0);
+    expect(callsTo('/feedback/upload')).toHaveLength(0);
+    await new DOMWrapper(document.body).get('[aria-label="关闭反馈弹窗"]').trigger('click');await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe('/');expect(wrapper.get('.report-card-title').text()).toBe(detailPayload.title);
+  }finally{wrapper.unmount();}
+});
+it.each([
+  {name:'a read-only report',memberId:'other-member',jobs:[{id:'failure',jobType:'ocr',status:'failed'}]},
+  {name:'a new running attempt',memberId:'m1',jobs:[{id:'failure',jobType:'ocr',status:'failed'},{id:'running',jobType:'ai_extract',status:'processing'}]}
+])('does not expose failure feedback for $name',async fixture=>{
+  fetchMock.mockImplementation(async(input:RequestInfo|URL)=>{
+    const url=String(input).replace('?includeDuplicateCandidates=false','');
+    if(url.endsWith('/api/reports/r1'))return jsonResponse({...detailPayload,memberId:fixture.memberId,status:'failed',pages:[{id:'page-one',pageNumber:1,mimeType:'image/png',rotation:0}]});
+    if(url.includes('jobs'))return jsonResponse(fixture.jobs.map(job=>({...job,reportId:'r1',createdAt:'2026-01-01',batchId:'batch',batchKind:'manual_ai',batchStartedAt:'2026-01-01',batchSequence:1})));
+    return jsonResponse([]);
+  });
+  const wrapper=mount(ReportDetail,{props:{reportId:'r1',variant:'panel'},global:{stubs:{ReportNotesPanel:true,RouterLink:true}}});
+  try{await flushPromises();await flushPromises();expect(wrapper.find('[title="反馈识别问题"]').exists()).toBe(false);}finally{wrapper.unmount();}
+});
+
+it.each([
+  {name:'historical failure followed by success',sameBatch:false,expected:0},
+  {name:'failure and unmatched candidates in the same batch',sameBatch:true,expected:1}
+])('keeps feedback entries accurate for $name',async fixture=>{
+  fetchMock.mockImplementation(async(input:RequestInfo|URL)=>{
+    const url=String(input).replace('?includeDuplicateCandidates=false','');
+    if(url.endsWith('/api/reports/r1'))return jsonResponse({...detailPayload,pages:[{id:'page-one',pageNumber:1,mimeType:'image/png',rotation:0}]});
+    if(url.includes('jobs'))return jsonResponse([
+      {id:'failure',reportId:'r1',jobType:'ai_extract',status:'failed',createdAt:'2026-01-01',batchId:fixture.sameBatch?'latest':'previous',batchKind:'manual_ai',batchStartedAt:fixture.sameBatch?'2026-01-02':'2026-01-01',batchSequence:fixture.sameBatch?2:1},
+      {id:'complete',reportId:'r1',jobType:'ai_extract',status:'completed',unmatchedCandidates:fixture.sameBatch?3:0,createdAt:'2026-01-02',batchId:'latest',batchKind:'manual_ai',batchStartedAt:'2026-01-02',batchSequence:2}
+    ]);
+    return jsonResponse([]);
+  });
+  const wrapper=mount(ReportDetail,{props:{reportId:'r1',variant:'panel'},global:{stubs:{ReportNotesPanel:true,RouterLink:true}}});
+  try{await flushPromises();await flushPromises();expect(wrapper.findAll('[title="反馈识别问题"]')).toHaveLength(fixture.expected);}finally{wrapper.unmount();}
+});
 
 it('previews verified reference suggestions and updates only untouched automatic boundaries as text changes',async()=>{
  fetchMock.mockImplementation(async(input:RequestInfo|URL)=>String(input).replace('?includeDuplicateCandidates=false','').endsWith('/api/reports/r1')?jsonResponse({...detailPayload,observations:[{...observation,referenceText:'-2--1',referenceSuggestion:{low:-2,high:-1}}]}):jsonResponse([]));
@@ -400,6 +500,7 @@ describe("ReportDetail 核对指标模式", () => {
         const url = String(input).replace('?includeDuplicateCandidates=false', '');
         if(url.endsWith('/api/reports/r1')) return jsonResponse(detailPayload);
         if(url.includes('/notes')) return jsonResponse([]);
+        if(url.endsWith('/jobs/ai-old/candidates')) return jsonResponse({version:7,pending:3,unavailable:2,items:[{id:'candidate-one',kind:'scalar',pageId:null,pageNumber:1,reason:'需核对原件',text:'Synthetic source',resolution:null}]});
         if(url.endsWith('/jobs/ai-old/events')) return jsonResponse({job:oldJob,units:[],generalEvents:[],diagnostics:null});
         if(url.includes('jobs')) return jsonResponse(jobs);
         return jsonResponse({});
@@ -407,14 +508,40 @@ describe("ReportDetail 核对指标模式", () => {
       const wrapper = mount(ReportDetail,{attachTo:document.body,props:{reportId:'r1',variant:'panel'},global:{stubs:{teleport:true,RouterLink:true,ReportNotesPanel:true}}});
       await flushPromises(); await flushPromises();
       try {
-        expect(wrapper.text().includes('上次整理有 3 项原文未完成匹配')).toBe(state === 'partial');
+        expect(wrapper.text().includes('有 3 处原文需要核对')).toBe(state === 'partial');
         if(state === 'partial') {
-          await wrapper.findAll('button').find(button=>button.text()==='查看待核对原文')!.trigger('click');
+          await wrapper.findAll('button').find(button=>button.text()==='查看并处理')!.trigger('click');await flushPromises();
+          await wrapper.findAll('button').find(button=>button.text()==='补充指标'&&button.attributes('aria-pressed')!==undefined)!.trigger('click');await wrapper.findAll('button').find(button=>button.text()==='继续填写')!.trigger('click');
+          await flushPromises();
+          expect(wrapper.find('.observation-all-backdrop').exists()).toBe(true);
+          expect(wrapper.get('.observation-add-modal').attributes('aria-label')).toBe('补充指标');
+          expect((wrapper.get('.observation-add-modal input').element as HTMLInputElement).value).toBe('');
+          expect(callsTo('/jobs/ai-old/events')).toHaveLength(0);
+          await wrapper.findAll('button').find(button=>button.attributes('title')==='查看整理日志')!.trigger('click');
           await flushPromises();
           expect(callsTo('/jobs/ai-old/events')).toHaveLength(1);
         }
       } finally {wrapper.unmount();}
     }
+  });
+
+  it('keeps the preview at ten and opens every observation in the full list', async () => {
+    const observations = Array.from({length: 24}, (_, index) => ({...observation,
+      id: `synthetic-${index}`, itemName: `合成指标${index + 1}`, displayTier: 'primary', displayCategory: 'standard'}));
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input).replace('?includeDuplicateCandidates=false', '');
+      if (url.endsWith('/api/reports/r1')) return jsonResponse({...detailPayload, observations});
+      if (url.includes('/notes')) return jsonResponse({notes: []});
+      return jsonResponse([]);
+    });
+    const wrapper = await mountReview('');
+    try {
+      expect(wrapper.findAll('.observation-list article')).toHaveLength(10);
+      await wrapper.findAll('button').find(button => button.text().includes('查看全部'))!.trigger('click');
+      await flushPromises();
+      expect(wrapper.findAll('.observation-all-body .observation-list article')).toHaveLength(24);
+      expect(wrapper.get('.observation-all-body').text()).toContain('合成指标24');
+    } finally { wrapper.unmount(); }
   });
 
   it('只展示当前待核对指标，不把历史整理诊断当作报告现状', async () => {
@@ -910,5 +1037,32 @@ it('opens the indicator view creator directly from the all-observations action',
  expect(wrapper.find('[aria-label="创建指标视图"]').exists()).toBe(true);
  expect(wrapper.get('.observation-all-modal').attributes('inert')).toBeDefined();
  expect(wrapper.get('.indicator-view-dialog').text()).toContain(observation.itemName);
+ }finally{wrapper.unmount();}
+});
+
+it('links a candidate only after manual supplementation is saved and clears the pending warning',async()=>{
+ let saved=false,resolved=false;
+ const job={id:'ai-review',reportId:'r1',jobType:'ai_extract',status:'completed',createdAt:'2026-01-01',batchId:'batch',batchKind:'manual_ai',batchStartedAt:'2026-01-01',batchSequence:1,unmatchedCandidates:1};
+ const report=()=>({...detailPayload,sourceVersion:saved?8:7,observations:saved?[{...observation,id:'new-observation',itemName:'Synthetic'}]:[]});
+ fetchMock.mockImplementation(async(input:RequestInfo|URL,init?:RequestInit)=>{
+  const url=String(input).replace('?includeDuplicateCandidates=false','');
+  if(url.endsWith('/jobs/ai-review/candidates/candidate-one')&&init?.method==='PUT'){const body=JSON.parse(String(init.body));expect(body).toMatchObject({action:'supplemented',observationId:'new-observation',expectedVersion:8});expect(saved).toBe(true);resolved=true;return jsonResponse({saved:true});}
+  if(url.endsWith('/jobs/ai-review/candidates'))return jsonResponse({version:saved?8:7,pending:resolved?0:1,unavailable:0,items:[{id:'candidate-one',kind:'scalar',pageId:null,pageNumber:1,reason:'需核对',text:'Synthetic source',resolution:resolved?'supplemented':null}]});
+  if(url.endsWith('/reports/r1/observations')&&init?.method==='POST'){saved=true;return jsonResponse(report());}
+  if(url.endsWith('/reports/r1'))return jsonResponse(report());
+  if(url.includes('jobs'))return jsonResponse([job]);return jsonResponse([]);
+ });
+ const wrapper=mount(ReportDetail,{attachTo:document.body,props:{reportId:'r1',variant:'panel'},global:{stubs:{RouterLink:true,ReportNotesPanel:true}}});
+ const surface=new DOMWrapper(document.body);
+ try{
+  await flushPromises();await flushPromises();await wrapper.findAll('button').find(b=>b.text()==='查看并处理')!.trigger('click');await flushPromises();
+  await surface.findAll('button').find(b=>b.text()==='补充指标'&&b.attributes('aria-pressed')!==undefined)!.trigger('click');await surface.findAll('button').find(b=>b.text()==='继续填写')!.trigger('click');await flushPromises();
+  expect(surface.find('.candidate-review-panel .observation-add-modal').exists()).toBe(true);
+  expect(surface.findAll('.candidate-review-panel [role=dialog]')).toHaveLength(0);
+  await surface.get('[aria-label=返回核对]').trigger('click');await flushPromises();
+  expect(surface.find('.candidate-review-panel .observation-add-modal').exists()).toBe(false);
+  await surface.findAll('button').find(b=>b.text()==='继续填写')!.trigger('click');await flushPromises();
+  await surface.get('.observation-add-modal input').setValue('Synthetic');await surface.get('.observation-add-modal form').trigger('submit');await flushPromises();await flushPromises();
+  expect(resolved).toBe(true);expect(wrapper.text()).toContain('本轮待核对内容已处理');
  }finally{wrapper.unmount();}
 });

@@ -1,3 +1,4 @@
+import { photoKeys, type PhotoPreview } from '../../shared/measurement-photo';
 import { createError } from 'h3';
 import { getDatabase, runInTransaction } from '../database/client';
 import type { RequestUser } from '../domain/request-user';
@@ -20,6 +21,7 @@ import {
   type MeasurementObservation,
   type MeasurementSampleInput,
   type MeasurementSession,
+  type PhotoSnapshot,
   type MeasurementTemplateId,
 } from '../../shared/measurements';
 
@@ -158,15 +160,33 @@ function loadItems(sessionId: string): MeasurementObservation[] {
 function sessionRow(id: string, includeDeleted = false) {
   const row = getDatabase().prepare(`
     SELECT ${sessionColumns} FROM measurement_sessions WHERE id=? ${includeDeleted ? '' : 'AND deleted_at IS NULL'}
-  `).get(id) as Omit<MeasurementSession, 'items'> | undefined;
+  `).get(id) as Omit<MeasurementSession, 'items' | 'photoHistory'> | undefined;
   if (!row) fail(404, '测量记录不存在');
   return row;
+}
+
+function appendPhotoSnapshot(user: RequestUser, id: string, revision: number, snapshot: PhotoSnapshot) {
+  getDatabase().prepare(`INSERT INTO measurement_photo_history(session_id,revision,actor_id,snapshot_json)
+    VALUES(?,?,?,?)`).run(id, revision, user.id, JSON.stringify(snapshot));
+}
+
+function savedSnapshot(id: string, recordedAt: string, noteChanged = false): PhotoSnapshot {
+  return { recordedAt, noteChanged, items: loadItems(id).map(({ displayName, numericValue, unit }) =>
+    ({ displayName, numericValue, unit })) };
+}
+
+function photoHistory(id: string): MeasurementSession['photoHistory'] {
+  const rows = getDatabase().prepare(`SELECT h.revision,h.created_at AS createdAt,u.display_name AS actor,h.snapshot_json
+    FROM measurement_photo_history h LEFT JOIN users u ON u.id=h.actor_id
+    WHERE h.session_id=? ORDER BY h.revision`).all(id);
+  return rows.map(({ snapshot_json, ...row }) => ({ ...JSON.parse(String(snapshot_json)), ...row }));
 }
 
 export function getMeasurement(user: RequestUser, id: string): MeasurementSession {
   const row = sessionRow(id);
   assertMemberAccess(user, row.memberId);
-  return { ...row, templateId: row.templateId as MeasurementTemplateId | null, channel: row.channel as MeasurementChannel, items: loadItems(id) };
+  return { ...row, templateId: row.templateId as MeasurementTemplateId | null, channel: row.channel as MeasurementChannel, items: loadItems(id),
+    ...(row.channel === 'import' ? { photoHistory: photoHistory(id) } : {}) };
 }
 
 export function listMeasurements(user: RequestUser, memberId: string) {
@@ -174,7 +194,7 @@ export function listMeasurements(user: RequestUser, memberId: string) {
   const rows = getDatabase().prepare(`
     SELECT ${sessionColumns} FROM measurement_sessions
     WHERE member_id=? AND deleted_at IS NULL ORDER BY recorded_at DESC,id
-  `).all(memberId) as Array<Omit<MeasurementSession, 'items'>>;
+  `).all(memberId) as Array<Omit<MeasurementSession, 'items' | 'photoHistory'>>;
   return rows.map((row) => ({
     ...row,
     templateId: row.templateId as MeasurementTemplateId | null,
@@ -231,7 +251,8 @@ function parseDevice(input: Record<string, unknown>) {
   };
 }
 
-export function createMeasurement(user: RequestUser, input: Record<string, unknown>) {
+export function createMeasurement(user: RequestUser, input: Record<string, unknown>,
+  photo?: Pick<PhotoPreview, 'values' | 'time' | 'referenceTime' | 'metadata'> & Pick<PhotoSnapshot, 'timeSource'>) {
   const memberId = textInput(input.memberId, '成员', 100, true)!;
   assertMemberManage(user, memberId);
   return runHealthWorkflowRequest(user, memberId, 'measurement.create', input, () => {
@@ -276,6 +297,18 @@ export function createMeasurement(user: RequestUser, input: Record<string, unkno
         device.deviceId, device.deviceFirmware, externalRef, requestKey, user.id,
       );
       insertItems(sessionId, memberId, samples);
+      // Only the verified upload route supplies the third argument. Never trust history from request fields.
+      if (photo && channel === 'import') {
+        appendPhotoSnapshot(user, sessionId, 0, {
+          recordedAt: photo.time, referenceTime: photo.referenceTime, taken: photo.metadata.taken,
+          items: photoKeys.flatMap(key => {
+            const numericValue = photo.values[key];
+            const { displayName, defaultUnit } = measurementIndicatorMeta[key];
+            return numericValue == null ? [] : [{ displayName, numericValue, unit: defaultUnit }];
+          }),
+        });
+        appendPhotoSnapshot(user, sessionId, 1, { ...savedSnapshot(sessionId, recordedAt), timeSource: photo.timeSource });
+      }
       associateMedicationSelections(user, { kind: 'measurement', id: sessionId }, input.relatedRecords, input.processId);
       markTrendsDirty(memberId);
       audit(user, sessionId, 'measurement.create', { channel, templateId, itemCount: samples.length });
@@ -317,6 +350,9 @@ export function updateMeasurement(user: RequestUser, id: string, input: Record<s
     if (!result.changes) fail(409, '测量记录已更新，请刷新后重试');
     db.prepare('DELETE FROM measurement_observations WHERE session_id=?').run(id);
     insertItems(id, previous.memberId, samples);
+    if (previous.photoHistory?.length) {
+      appendPhotoSnapshot(user, id, previous.revision + 1, savedSnapshot(id, recordedAt, note !== previous.note));
+    }
     associateMedicationSelections(user, { kind: 'measurement', id }, input.relatedRecords, input.processId);
     markTrendsDirty(previous.memberId);
     audit(user, id, 'measurement.update', { itemCount: samples.length });

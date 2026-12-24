@@ -3,6 +3,7 @@ import { getDatabase } from '../database/client';
 import { isAdministrator, type RequestUser } from '../domain/request-user';
 import { assertMemberManage } from './member.service';
 import { isAiExtractionConfigured } from './ai-extraction.service';
+import { localOcrOnly } from './local-report-basics.service';
 import { queueManualAiExtraction } from './job-runner.service';
 import { loadReportProcessingBatchContext } from './processing-job-batches.service';
 import { getDuplicatePause } from './report-duplicate-precheck.service';
@@ -33,6 +34,7 @@ function candidates(memberId: string, mode: Mode) {
   const reportIds: string[] = [];
   const skipped = { active: 0, localFailed: 0, noText: 0, pageAppend: 0, duplicatePaused: 0, notFailed: 0 };
   for (const row of rows) {
+    if (localOcrOnly(row.id)) continue;
     const context = loadReportProcessingBatchContext(row.id);
     if (context.jobs.some(job => ['queued', 'processing'].includes(job.status))) { skipped.active++; continue; }
     if (row.appending || (context.currentBatch?.kind === 'page_append' && context.currentBatch.jobs.some(job => job.status === 'failed'))) { skipped.pageAppend++; continue; }

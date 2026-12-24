@@ -61,5 +61,5 @@ onMounted(() => {
   <PasswordChangeRequiredView v-else-if="app.session.value?.mustChangePassword" />
   <AppShell v-else />
   <ConfirmDialog />
-  <div class="toast" :class="{ show: toast.visible.value }" role="status">{{ toast.message.value }}</div>
+  <div class="toast" :class="{ show: toast.visible.value }" role="status">{{ toast.message.value }}<button v-if="toast.action?.value" type="button" @click="toast.invokeAction()">{{toast.action.value.label}}</button></div>
 </template>

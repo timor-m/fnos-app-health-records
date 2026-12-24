@@ -1,3 +1,4 @@
+import { startBackupScheduler } from '../services/backup-schedule.service';
 import { definePlugin } from "nitro";
 import { initializeDatabaseForStartup } from "../database/client";
 import { startMaintenanceRunner } from "../services/maintenance-runner.service";
@@ -9,4 +10,5 @@ export default definePlugin(() => {
   // 数据库维护模式下不启动后台任务。
   if (initializeDatabaseForStartup()) return;
   startMaintenanceRunner();
+  startBackupScheduler();
 });

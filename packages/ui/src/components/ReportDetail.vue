@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportCandidateReview, {type ReviewCandidate} from "./ReportCandidateReview.vue";
 import ReportIndicatorViewDialog from "./ReportIndicatorViewDialog.vue";
 const indicatorViewCreating=ref(false);
 import {hasReferenceGroups} from "../utils/reference-rule-labels";
@@ -22,13 +23,17 @@ import HealthRecordTrashAction from './HealthRecordTrashAction.vue';
 import { useUnsavedRecord } from '../composables/useUnsavedRecord';
 import RecordLoading from './RecordLoading.vue';
 import { documentStatusMeta as statusMeta, type HealthRecordHeading } from '../utils/health-record-presentation';
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import {
   ArrowDown, ArrowUp, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Clock3, Download,
   CircleStop, FileImage, FileText, LoaderCircle, Maximize2, Pencil, Plus, RefreshCw, RotateCcw, RotateCw, ScrollText, Search,
   Sparkles, Trash2, X
 } from "@lucide/vue";
 import ClinicalFactEditor from "./ClinicalFactEditor.vue";
+import {routerKey} from "vue-router";
+import type {FeedbackDraft} from "../utils/feedback-service";
+import FeedbackSettingsPage from "../pages/settings/FeedbackSettingsPage.vue";
+import {reportFeedbackTitle,reportFailureFeedbackTitle,hasReportRecognitionFailure,buildReportFeedbackDescription} from "../utils/report-feedback";
 import ReportCombineDialog from "./ReportCombineDialog.vue";
 import ReportNotesPanel from './ReportNotesPanel.vue';
 import ReportProcessAssociation from './ReportProcessAssociation.vue';
@@ -101,6 +106,16 @@ const confirmDialog = useConfirm();
 const detail = ref<ReportDetail | null>(null);
 const canManageReport=computed(()=>app.allMembers.value.some(member=>member.id===detail.value?.memberId && member.permission==='manager'));
 const combineOpen = ref(false);
+const feedbackRouter=inject(routerKey,undefined);
+const reportFeedbackDraft=ref<FeedbackDraft|null>(null);
+watch(()=>[props.reportId,app.selectedMemberId.value,canManageReport.value,app.session.value?.authenticated],()=>{reportFeedbackDraft.value=null;});
+onDeactivated(()=>{reportFeedbackDraft.value=null;});
+function openFeedbackProgress(number:string){reportFeedbackDraft.value=null;void feedbackRouter?.push({path:'/me/feedback',query:{feedback:number}});}
+async function openReportFeedback(){
+  if(reportFeedbackDraft.value||!detail.value||!canManageReport.value||detail.value.status==='trashed')return;
+  const description=buildReportFeedbackDescription({pageCount:detail.value.pages.length,reportStatus:detail.value.status,savedIndicators:detail.value.observations.length,trendIndicators:primaryObservations.value.length,reviewIndicators:pendingReviewObservations.value.length,jobsLoaded:!jobsLoading.value&&!jobsError.value,jobs:currentJobs.value});
+  reportFeedbackDraft.value={category:'problem',title:recognitionFailed.value?reportFailureFeedbackTitle:reportFeedbackTitle,description,attachments:[],reportSource:detail.value.pages.length?{reportId:detail.value.id,pages:detail.value.pages.map(({id,pageNumber,rotation,mimeType})=>({id,pageNumber,rotation,mimeType}))}:undefined};
+}
 const notesRevision = ref(0);
 const undoCombinationLoading=ref(false);
 const pendingUndo=ref<(()=>Promise<void>)|null>(null);
@@ -529,6 +544,31 @@ async function continueDuplicate(distinctTarget?: string) {
 const aiJobs = computed(() => currentJobs.value.filter((job) => job.jobType === "ai_extract"));
 const incompleteAiJob = computed(() => !hasRunningJobs.value
   ? aiJobs.value.find(job => job.status === 'completed' && Number(job.unmatchedCandidates) > 0) || null : null);
+const candidateEditorActive=ref(false);
+const candidateReviewOpen=ref(false),candidateReviewRevision=ref(0),candidatePending=ref<number|null>(null);
+watch(()=>detail.value?.sourceVersion,()=>{candidateReviewRevision.value++;});
+let supplementCandidate:{jobId:string;id:string;previousIds:Set<string>}|null=null;
+watch(()=>incompleteAiJob.value?.id,()=>{candidateReviewOpen.value=false;candidateEditorActive.value=false;candidatePending.value=null;supplementCandidate=null;});
+async function closeCandidateReview(){
+ if(candidateEditorActive.value&&!await closeObservationEditor())return;
+ candidateReviewOpen.value=false;
+}
+async function supplementReviewCandidate(item:ReviewCandidate){
+ if(!incompleteAiJob.value||!canManageReport.value)return;
+ const jobId=incompleteAiJob.value.id;candidateEditorActive.value=true;allObservationsOpen.value=true;
+ await openObservationEditor();
+ if(!observationEditorOpen.value){candidateEditorActive.value=false;allObservationsOpen.value=false;return;}
+ supplementCandidate={jobId,id:item.id,previousIds:new Set(detail.value?.observations.map(value=>value.id)||[])};
+ if(item.sourceVerified&&item.pageId){observationForm.value.sourcePageId=item.pageId;const index=detail.value?.pages.findIndex(page=>page.id===item.pageId)??-1;if(index>=0)observationSourcePageIndex.value=index;}
+}
+async function feedbackReviewCandidate(item?:ReviewCandidate){
+ candidateReviewOpen.value=false;await openReportFeedback();
+ const draft=reportFeedbackDraft.value;
+ if(item&&draft?.category==='problem'){
+  draft.description+=`\n本次需核对整理记录中第 ${item.pageNumber} 页的原文候选；页码如有调整请核实，并在附件中打码标注具体位置。`;
+  if(draft.reportSource&&item.sourceVerified&&item.pageId)draft.reportSource.pages.sort((a,b)=>Number(b.id===item.pageId)-Number(a.id===item.pageId));
+ }
+}
 const runningAiJobs = computed(() => aiJobs.value.filter((job) => ["queued", "processing"].includes(job.status)));
 const failedAiJobs = computed(() => aiJobs.value.filter((job) => job.status === "failed"));
 const completedAiJobs = computed(() => aiJobs.value.filter((job) => job.status === "completed"));
@@ -546,11 +586,16 @@ const aiTriggerState = computed(() => resolveAiTriggerState({
   reportStatus: source.value?.status,
   jobs: currentJobs.value
 }));
+const recognitionFailed = computed(() => hasReportRecognitionFailure(source.value?.status || "",currentJobs.value));
 const reprocessNotice = computed(() => resolveReportReprocessNotice(
   currentJobs.value,
   hasAiContent.value,
   pageRefreshAwaitingJobs.value
-));
+) || (recognitionFailed.value ? {
+  tone:'warning' as const,title:'报告识别未完成',
+  message:'可查看处理日志，或反馈识别问题并附上原件，协助排查。',
+  action:null,actionLabel:null
+} : null));
 const canTriggerAi = computed(() => !hasAiContent.value);
 const aiEmptyHint = computed(() => {
   if (runningAiJobs.value.length) return "AI 整理任务已在队列中，请稍候；处理进度里可以查看当前状态和详细日志。";
@@ -929,6 +974,7 @@ async function selectObservation(item: ReportDetail["observations"][number]) {
 const observationEditVersion = ref<number>();
 async function openObservationEditor(item?: ReportDetail["observations"][number]) {
   if(observationEditorOpen.value&&!await observationLeave.confirmLeave())return;
+  supplementCandidate=null;
   observationEditorOpen.value = false;
   selectedObservationId.value = item?.id || null;
   const evidencePageIndex = item?.evidence?.pageId
@@ -979,6 +1025,7 @@ async function closeObservationEditor() {
   observationEditorOpen.value = false;
   editingObservationId.value = null;
   observationLeave.reset();
+  if(candidateEditorActive.value){candidateEditorActive.value=false;supplementCandidate=null;allObservationsOpen.value=false;return true;}
   if (adding) void nextTick(() => observationAddTrigger.value?.focus());
   return true;
 }
@@ -1089,7 +1136,17 @@ async function saveObservation() {
     const saved = editingObservationId.value
       ? detail.value?.observations.find(item => item.id === editingObservationId.value)
       : undefined;
-    toast.show(saved
+    let candidateResolutionFailed=false;
+    if(supplementCandidate&&!editingObservationId.value){
+      const pending=supplementCandidate;supplementCandidate=null;
+      const added=detail.value?.observations.filter(item=>!pending.previousIds.has(item.id))||[];
+      if(added.length===1){
+        try{await request(`jobs/${pending.jobId}/candidates/${pending.id}`,{method:'PUT',body:JSON.stringify({action:'supplemented',observationId:added[0].id,expectedVersion:detail.value?.sourceVersion})});}
+        catch{candidateResolutionFailed=true;toast.show('指标已保存，请选择已有指标确认核对状态',6000);}
+      }
+      candidateEditorActive.value=false;candidateReviewRevision.value++;allObservationsOpen.value=false;candidateReviewOpen.value=true;
+    }
+    if(!candidateResolutionFailed)toast.show(saved
       ? saved.displayTier === "primary"
         ? `指标校对已保存，已纳入${saved.canonicalKey ? "标准" : "机构内"}趋势`
         : `指标校对已保存：${saved.displayReason || "仍需核对趋势准入条件"}`
@@ -2454,6 +2511,8 @@ onActivated(() => {
  <ReportIndicatorViewDialog v-if="indicatorViewCreating&&detail&&canManageReport" :key="reportId" :member-id="detail.memberId" :report-id="reportId" :report-title="detail.title" :report-version="detail.sourceVersion" :observations="detail.observations.filter(item=>reviewedSelection.includes(item.id))" @close="indicatorViewCreating=false" />
 
   <BoneDensityEditor v-if="boneDensityOpen && detail" :report-id="reportId" :source-version="detail.sourceVersion" :pages="detail.pages" @close="closeBoneDensityEditor" @saved="boneDensitySaved"/>
+  <ReportCandidateReview v-if="incompleteAiJob" :key="incompleteAiJob.id" :job-id="incompleteAiJob.id" :report-id="reportId" :open="candidateReviewOpen" :editing="candidateEditorActive" :revision="candidateReviewRevision" :can-manage="canManageReport" :observations="detail?.observations||[]" @close="closeCandidateReview" @cancel-edit="closeObservationEditor()" @pending="candidatePending=$event" @manual="supplementReviewCandidate" @feedback="feedbackReviewCandidate" />
+  <FeedbackSettingsPage v-if="reportFeedbackDraft" :compose-draft="reportFeedbackDraft" @close="reportFeedbackDraft=null" @progress="openFeedbackProgress" />
   <ReportCombineDialog v-if="combineOpen && detail" :report="detail" @close="combineOpen=false" @combined="onReportsCombined" />
   <template v-if="!reviewObservationId">
   <header v-if="variant === 'floating'" class="sheet-header report-detail-floating-header">
@@ -2521,16 +2580,19 @@ onActivated(() => {
           <strong>{{ reprocessNotice.title }}</strong>
           <p>{{ reprocessNotice.message }}</p>
         </div>
-        <button
-          v-if="canManageReport && (reprocessNotice.action)"
-          type="button"
-          :disabled="reprocessingReport || triggeringAi || hasRunningJobs"
-          @click="runReprocessNoticeAction"
-        >
-          <LoaderCircle v-if="reprocessingReport || triggeringAi" class="spin-icon" :size="15" />
-          <RefreshCw v-else :size="15" />
-          {{ reprocessingReport || triggeringAi ? "提交中" : reprocessNotice.actionLabel }}
-        </button>
+        <div v-if="canManageReport && (reprocessNotice.action || recognitionFailed)" class="reprocess-notice-actions">
+          <button
+            v-if="canManageReport && (reprocessNotice.action)"
+            type="button"
+            :disabled="reprocessingReport || triggeringAi || hasRunningJobs"
+            @click="runReprocessNoticeAction"
+          >
+            <LoaderCircle v-if="reprocessingReport || triggeringAi" class="spin-icon" :size="15" />
+            <RefreshCw v-else :size="15" />
+            {{ reprocessingReport || triggeringAi ? "提交中" : reprocessNotice.actionLabel }}
+          </button>
+          <button v-if="recognitionFailed" type="button" title="反馈识别问题" @click="openReportFeedback">反馈识别问题</button>
+        </div>
       </section>
       <div v-if="duplicateCandidatesPending" class="preview-hint duplicate-check-state" :role="duplicateCandidatesError ? 'alert' : 'status'">
         <template v-if="duplicateCandidatesError">{{ duplicateCandidatesError }} <button class="soft-action-button" type="button" @click="loadDetail(reportId,true)">重试核对</button></template>
@@ -2960,10 +3022,14 @@ onActivated(() => {
         </div>
         <strong>{{ progressPercent }}%</strong>
       </div>
-      <div v-if="incompleteAiJob" class="runtime-warning compact" role="status">
+      <div v-if="incompleteAiJob" class="runtime-warning compact" :class="{'candidate-review-complete':candidatePending===0}" role="status">
         <CircleAlert :size="18" />
-        <div><strong>上次整理有 {{ incompleteAiJob.unmatchedCandidates }} 项原文未完成匹配</strong><span>已保存的结果可继续查看；请对照原件核对该次整理记录。</span></div>
-        <button type="button" @click="openJobEvents(incompleteAiJob)">查看待核对原文</button>
+        <div><strong>{{ candidatePending===0 ? "本轮待核对内容已处理" : candidatePending===null ? `上次整理有 ${incompleteAiJob.unmatchedCandidates} 项原文未完成匹配` : `有 ${candidatePending} 处原文需要核对` }}</strong><span>未采纳的原文不一定是遗漏指标。请查看来源并逐项处理；历史整理记录会保留。</span></div>
+        <div class="runtime-warning-actions">
+          <button type="button" @click="candidateReviewOpen=true">查看并处理</button>
+          <button v-if="canManageReport && detail?.pages.length && !recognitionFailed" type="button" title="反馈识别问题" @click="openReportFeedback">反馈识别问题</button>
+          <button type="button" title="查看整理日志" @click="openJobEvents(incompleteAiJob)">查看整理日志</button>
+        </div>
       </div>
       <div v-if="processingExpanded" class="processing-details">
         <div v-if="needsOcrRuntime" class="runtime-warning compact">
@@ -3112,7 +3178,7 @@ onActivated(() => {
 
   </template>
   <Teleport to="body">
-    <div v-if="(allObservationsOpen && detail) || reviewObservationId" class="modal-backdrop observation-all-backdrop" @click.self="closeAllObservations()">
+    <div v-if="(allObservationsOpen && detail) || reviewObservationId" class="modal-backdrop observation-all-backdrop" :class="{'candidate-editor-underlay':candidateEditorActive}" @click.self="closeAllObservations()">
       <section class="modal-panel observation-all-modal" :class="{ 'observation-direct-review': reviewObservationId }" role="dialog" aria-modal="true" :aria-label="reviewObservationId ? '核对指标' : '全部结构化指标'" :inert="isAddingObservation || boneDensityOpen || indicatorViewCreating || undefined">
         <div v-if="reviewObservationId && (!detail || detailError)" class="observation-review-loading">
           <p>{{ detailError || '正在加载目标指标…' }}</p>
@@ -3237,9 +3303,9 @@ onActivated(() => {
               </div>
             </section>
             <div v-if="observationEditorOpen && editingObservationId && !reviewObservationId" class="observation-edit-shade" aria-hidden="true" @click="closeObservationEditor"></div>
-            <Teleport to="body" :disabled="!isAddingObservation">
+            <Teleport :to="candidateEditorActive ? `#candidate-editor-${reportId}` : 'body'" :disabled="!isAddingObservation">
             <div class="observation-editor-host" :class="{ 'observation-add-backdrop': isAddingObservation }" @click.self="isAddingObservation && closeObservationEditor()">
-            <section @keydown="handleObservationAddKeydown" ref="observationEditorPanel" class="observation-edit-panel" :class="{ 'is-open': observationEditorOpen, 'observation-add-modal': isAddingObservation }" :role="isAddingObservation ? 'dialog' : undefined" :aria-modal="isAddingObservation ? true : undefined" :aria-label="isAddingObservation ? '补充指标' : undefined">
+            <section @keydown="handleObservationAddKeydown" ref="observationEditorPanel" class="observation-edit-panel" :class="{ 'is-open': observationEditorOpen, 'observation-add-modal': isAddingObservation }" :role="isAddingObservation && !candidateEditorActive ? 'dialog' : undefined" :aria-modal="isAddingObservation && !candidateEditorActive ? true : undefined" :aria-label="isAddingObservation ? '补充指标' : undefined">
               <span class="sheet-grabber observation-edit-grabber" aria-hidden="true"></span>
               <header>
                 <div><h4>{{ editingObservationId ? "编辑指标" : "补充指标" }}</h4><p v-if="!isAddingObservation">{{ editingObservationId ? "已提取内容已自动带入" : "填写后加入当前报告" }}</p></div>
@@ -3315,7 +3381,7 @@ onActivated(() => {
                 <div class="form-actions record-form-actions">
                   <button class="soft-action-button" type="button" @click="closeObservationEditor">取消</button>
                   <button class="primary-button" type="submit" :disabled="savingObservation">
-                    <LoaderCircle v-if="savingObservation" class="spin-icon" :size="16" />保存并重新判断
+                    <LoaderCircle v-if="savingObservation" class="spin-icon" :size="16" />{{candidateEditorActive ? "保存" : "保存并重新判断"}}
                   </button>
                 </div>
               </form>

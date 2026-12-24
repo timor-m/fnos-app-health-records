@@ -447,3 +447,29 @@ it('uses attachment wording for the original attachment action and keeps ordinar
  await wrapper.setProps({label:undefined});expect(wrapper.text()).toContain('将页面补充到当前报告');
  expect(wrapper.find('[aria-label="选择补充报告文件"]').exists()).toBe(true);
 });
+
+it.each([undefined, "上传附件"])("stages Android camera photos inside the %s drawer", async label => {
+  const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Android FNAppVer/1.38.5");
+  try {
+    wrapper = mount(Panel, { props: { reportId: "report", oldPageCount: 2, label } });
+    await flushPromises();
+    await button(label || "补充报告页").trigger("click");
+    await flushPromises();
+    const camera = wrapper.get("input[capture]");
+    await camera.trigger("click");
+    expect(wrapper.get(".quick-camera").exists()).toBe(true);
+    document.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape"}));
+    await flushPromises();
+    expect(wrapper.find(".quick-camera").exists()).toBe(false);
+    expect(wrapper.find(".append-backdrop").exists()).toBe(true);
+    await camera.trigger("click");
+    const gallery = wrapper.get(".quick-camera input");
+    Object.defineProperty(gallery.element, "files", {value:[new File(["pixels"],"synthetic.jpg",{type:"image/jpeg"})]});
+    await gallery.trigger("change");
+    expect(wrapper.get(".quick-camera .confirm").text()).toContain("使用照片");
+    await wrapper.get(".quick-camera .confirm").trigger("click");
+    expect(wrapper.text()).toContain("synthetic.jpg");
+    expect(wrapper.find(".quick-camera").exists()).toBe(false);
+    expect(mocks.upload).not.toHaveBeenCalled();
+  } finally { ua.mockRestore(); }
+});

@@ -165,12 +165,6 @@ it('blocks uploads when the source member no longer matches until the source con
   const calls=mocks.request.mock.calls.filter(([path])=>path==='local-files/import');expect(calls).toHaveLength(1);expect(JSON.parse(calls[0][1].body).context).toEqual({});
 });
 
-it('separates imaging as a disabled upload entry while keeping report file inputs available', async()=>{
- await open();const types=wrapper.get('[aria-label="上传内容"]');expect(types.findAll('button').map(button=>button.text())).toEqual(['报告资料','影像 暂未开放']);
- expect(types.findAll('button')[1].attributes('disabled')).toBeDefined();expect(wrapper.get('input[aria-label="选择报告文件"]').attributes('disabled')).toBeUndefined();
- const count=mocks.requestUpload.mock.calls.length;await types.findAll('button')[1].trigger('click');await flushPromises();expect(mocks.requestUpload).toHaveBeenCalledTimes(count);
-});
-
 async function saveBrowserFile(name='synthetic.pdf') {
   const picker=wrapper.get('input[aria-label="选择报告文件"]');
   Object.defineProperty(picker.element,'files',{value:[new File([new Uint8Array([1,2])],name,{type:'application/pdf'})],configurable:true});
@@ -240,4 +234,48 @@ it('limits a staged browser batch to its own saved reports and resets the result
  await open();await view().get('.local-file-modal header button').trigger('click');const picker=wrapper.get('input[aria-label="选择报告文件"]');Object.defineProperty(picker.element,'files',{value:['one.pdf','two.pdf'].map(name=>new File([new Uint8Array([1,2])],name,{type:'application/pdf'})),configurable:true});await picker.trigger('change');await wrapper.findAll('.organizer-modes button')[0].trigger('click');await flushPromises();await wrapper.get('.upload-submit button').trigger('click');await flushPromises();
  expect(wrapper.getComponent(UploadArchivePanel).props('reportIds')).toEqual(['staged-report-1','staged-report-2']);expect(mocks.requestUpload.mock.calls.every(([path])=>String(path).startsWith('uploads/staged/'))).toBe(true);
  await wrapper.findAll('button').find(item=>item.text()==='继续上传')!.trigger('click');await flushPromises();expect(wrapper.findComponent(UploadArchivePanel).exists()).toBe(false);expect(wrapper.find('.upload-batch-results').exists()).toBe(false);expect(wrapper.find('.upload-pages').exists()).toBe(false);
+});
+
+it('stages Android WebView photos in UploadPage and discards the camera on member change', async () => {
+  const ua=vi.spyOn(navigator,'userAgent','get').mockReturnValue('Android 14; wv)');
+  try {
+    router=createRouter({history:createMemoryHistory(),routes:[{path:'/upload',component:{template:'<div />'}}]});
+    await router.push('/upload');
+    wrapper=mount(UploadPage,{attachTo:document.body,global:{plugins:[router],stubs}});
+    const camera=wrapper.get('input[capture]');
+    await camera.trigger('click');
+    const gallery=view().get('.quick-camera input');
+    Object.defineProperty(gallery.element,'files',{value:[new File(['pixels'],'synthetic.jpg',{type:'image/jpeg'})]});
+    await gallery.trigger('change');
+    await view().get('.quick-camera .confirm').trigger('click');
+    await flushPromises();
+    expect(wrapper.findAll('.upload-page-item')).toHaveLength(1);
+    expect(mocks.requestUpload.mock.calls.map(c=>c[0])).toEqual(['measurements/photo']);
+    await camera.trigger('click');
+    expect(view().find('.quick-camera').exists()).toBe(true);
+    selectedMemberId.value='another-member';
+    await flushPromises();
+    expect(view().find('.quick-camera').exists()).toBe(false);
+    expect(mocks.requestUpload.mock.calls.map(c=>c[0])).toEqual(['measurements/photo']);
+  } finally {ua.mockRestore();}
+});
+
+it('classifies mixed files before grouping and reuses previews when correcting',async()=>{
+  await open();
+  await view().get('.local-file-modal header button').trigger('click');
+  mocks.requestUpload.mockResolvedValueOnce({classification:'measurement',digest:'one',metadata:{},values:{},time:''})
+    .mockResolvedValueOnce({classification:'uncertain',digest:'two',metadata:{},values:{},time:''});
+  const picker=wrapper.get('[aria-label="选择报告文件"]');
+  const files=[new File(['a'],'a.jpg'),new File(['b'],'b.pdf'),new File(['c'],'c.jpg')];
+  Object.defineProperty(picker.element,'files',{configurable:true,value:files});
+  await picker.trigger('change');
+  await flushPromises();
+  expect(wrapper.findAll('.photo-import article')).toHaveLength(1);
+  expect(wrapper.findAll('.upload-page-item')).toHaveLength(2);
+  await wrapper.get('.change-kind').trigger('click');
+  await flushPromises();
+  expect(wrapper.findAll('.photo-import article')).toHaveLength(2);
+  await wrapper.get('.photo-import article .soft-action-button').trigger('click');
+  expect(wrapper.findAll('.upload-page-item')).toHaveLength(2);
+  expect(mocks.requestUpload.mock.calls.map(c=>c[0])).toEqual(['measurements/photo','measurements/photo']);
 });

@@ -6,7 +6,7 @@ import Picker from '../src/components/HealthRecordPicker.vue';
 import FormSelect from '../src/components/FormSelect.vue';
 import type {HealthProcessDetail} from '../../shared/health-process';
 const mocks=vi.hoisted(()=>({request:vi.fn(),replace:vi.fn(),push:vi.fn(),ask:vi.fn(),touch:false}));
-const app={selectedMemberId:ref('member'),selectedMember:ref({id:'member',permission:'manager'}),dataVersion:ref(0),notifyDataChanged:vi.fn()};
+const app={session:ref({id:'user'}),selectedMemberId:ref('member'),selectedMember:ref({id:'member',permission:'manager'}),dataVersion:ref(0),notifyDataChanged:vi.fn()};
 const route=reactive({path:'/health-processes/process',fullPath:'/health-processes/process',params:{id:'process'},query:{} as Record<string,string>});
 vi.mock('../src/components/HealthProcessCarePanel.vue',()=>({default:{template:'<div/>'}}));
 vi.mock('../src/utils/api',()=>({request:mocks.request}));

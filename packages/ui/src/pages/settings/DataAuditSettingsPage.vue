@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ArchiveRestore, DatabaseBackup, Download, LoaderCircle, ShieldCheck, Trash2, UploadCloud } from "@lucide/vue";
+import AutomaticBackupSettings from "../../components/AutomaticBackupSettings.vue";
 import SubPageHeader from "../../components/SubPageHeader.vue";
 import MarqueeText from "../../components/MarqueeText.vue";
 import { request, requestUpload } from "../../utils/api";
@@ -302,6 +303,8 @@ onMounted(() => {
       </div>
     </section>
 
+    <AutomaticBackupSettings v-if="app.session.value?.isAdmin" @completed="loadBackups" />
+
     <section class="settings-band backup-restore-card">
       <header>
         <DatabaseBackup :size="20" />
@@ -378,7 +381,7 @@ onMounted(() => {
             </small>
           </div>
           <div class="backup-actions">
-            <span v-if="backup.reason === 'pre_restore'" class="backup-tag">恢复前安全备份</span>
+            <span class="backup-tag">{{ backup.reason === 'pre_restore' ? '恢复前安全备份' : backup.reason === 'scheduled' ? '自动备份' : '手动备份' }}</span>
             <button
               type="button"
               :disabled="backupBusy || Boolean(deletingId || checkingId)"

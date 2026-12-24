@@ -66,7 +66,7 @@ async function refreshReminderCount(memberId = selectedMemberId.value) {
     ]);
     if(memberId!==selectedMemberId.value) return;
     pendingReminderCount.value = reminders.filter((item) => item.status === "pending").length
-      + notifications.filter((item) => item.status === "unread" && (item.type !== "feedback_updated" || session.value?.isAdmin)).length;
+      + notifications.filter((item) => item.status === "unread" && (!["feedback_updated", "backup"].includes(item.type) || session.value?.isAdmin)).length;
   } catch (cause) {
     pendingReminderCount.value = 0;
     console.warn("[health-records] 提醒计数刷新失败", cause);

@@ -131,7 +131,17 @@ export type MeasurementObservation = {
   quality: 'high' | 'medium' | 'low' | 'excluded';
 };
 
+export type PhotoSnapshot = {
+  timeSource?: import('./measurement-photo').PhotoTimeSource;
+  recordedAt: string;
+  items: Pick<MeasurementObservation, 'displayName' | 'numericValue' | 'unit'>[];
+  taken?: string;
+  referenceTime?: string;
+  noteChanged?: boolean;
+};
+
 export type MeasurementSession = {
+  photoHistory?: (PhotoSnapshot & { revision: number; createdAt: string; actor: string | null })[];
   id: string;
   memberId: string;
   recordedAt: string;

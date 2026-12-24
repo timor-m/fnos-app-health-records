@@ -2178,6 +2178,7 @@ function reconstructPageLayout(
       return leftRect.left - rightRect.left;
     });
   const rows: PositionedVisualRow[] = [];
+  const hasMethodColumn = lines.some(line => line.projectHeaderCells?.some(cell => /方法/.test(cell.text)));
   for (const { line, rect } of sorted) {
     if (!rect) {
       rows.push({
@@ -2197,6 +2198,12 @@ function reconstructPageLayout(
       if (!candidate.rects.length) continue;
       if (candidate.lines.some((item) => isCoordinateSyntheticLine(item)))
         continue;
+      // Once the measurement row has been reconstructed, detached serial/code
+      // and method fragments on opposite sides must not form a new result.
+      if (hasMethodColumn && rect.left - candidate.bounds.right > 5 * rectHeight(rect)
+        && /^[一-龥]+法$/.test(line.text.trim()) && candidate.lines.length === 2
+        && /^\d{1,3}$/.test(candidate.lines[0].text.trim())
+        && /^[A-Z][A-Z/-]+$/.test(candidate.lines[1].text.trim())) continue;
       if (
         (verticalOverlap(candidate.bounds, rect) >= 0.55 || isOffsetNameResultPair(candidate, line, rect, unitPattern)) &&
         candidate.rects.every((item) => horizontalOverlap(item, rect) < 0.25)
@@ -3291,7 +3298,27 @@ function hasIndependentMeasurementCells(
   const fusedCodeResultHeader = resultIndex > 0 && /(?:简称|缩写|代码)/.test(tableHeader[resultIndex - 1])
     && tableHeaderCells[resultIndex]?.sourceLineIds.length
     && tableHeaderCells[resultIndex].sourceLineIds.join('\0') === tableHeaderCells[resultIndex - 1]?.sourceLineIds.join('\0');
-  return itemRect.right <= resultRect.left && verticalOverlap(itemRect, resultRect) >= 0.25
+  // A tilted table can put two cells of the same row on different image scanlines.
+  // Only project a row when a third independent heading confirms the header slope.
+  const followsHeader = () => {
+    if (!line.projectHeaderCells || !line.tableStructureUnsafe) return false;
+    const x = (r: BoxRect) => (r.left + r.right) / 2;
+    const y = (r: BoxRect) => (r.top + r.bottom) / 2;
+    const dx = x(resultHeaderRect) - x(itemHeaderRect);
+    const height = Math.min(rectHeight(itemHeaderRect), rectHeight(resultHeaderRect));
+    if (dx < 3 * height) return false;
+    const slope = (y(resultHeaderRect) - y(itemHeaderRect)) / dx;
+    if (Math.abs(slope) > .18) return false;
+    const projected = (r: BoxRect) => y(r) - slope * x(r);
+    return Math.abs(projected(itemRect) - projected(resultRect)) < .35 * Math.min(rectHeight(itemRect), rectHeight(resultRect))
+      && tableHeaderCells.some((cell,index) => {
+        const rect = boxRect(cell.box);
+        return index > resultIndex && rect && rect.left > resultHeaderRect.right
+          && /单位|参考/.test(cell.text)
+          && Math.abs(projected(rect) - projected(resultHeaderRect)) < .35 * height;
+      });
+  };
+  return itemRect.right <= resultRect.left && (verticalOverlap(itemRect, resultRect) >= 0.25 || followsHeader())
     && itemCell.sourceLineIds.length > 0
     && !itemCell.sourceLineIds.some(id => resultCell.sourceLineIds.includes(id))
     && (consistentSerialOffset || fusedCodeResultHeader || alignedToHeader(resultRect, resultHeaderRect));
@@ -3437,6 +3464,9 @@ function parseLocalObservation(
   let itemName = nameCell;
   let resultText = singleCell ? "" : (cells[resultIndex] || "").trim();
   let resultMarker: string | null = null;
+  const microscopyInterval = explicitMeasurement && !!line.projectHeaderCells &&
+    /^\d+\s*[-~～]\s*\d+$/.test(resultText) &&
+    tableHeader?.some((column, index) => column === '单位' && /^(?:个)?\/[HL]PF?$/i.test(cells[index]?.trim()));
   if (inlineApplies) {
     itemName = inlineMatch![1].trim();
     resultText = inlineValue;
@@ -3464,7 +3494,7 @@ function parseLocalObservation(
       if (flaggedNumeric && inlineNumericValuePattern(unitPattern).test(flaggedNumeric[1])) resultText = flaggedNumeric[1];
     }
     if (
-      (!resultCellPattern.test(resultText) && !inlineNumericValuePattern(unitPattern).test(resultText) && !(explicitMeasurement && isOcrTableQualitativeResult(resultText))) ||
+      (!microscopyInterval && !resultCellPattern.test(resultText) && !inlineNumericValuePattern(unitPattern).test(resultText) && !(explicitMeasurement && isOcrTableQualitativeResult(resultText))) ||
       /^\d{4}[-/.年]\d{1,2}/.test(resultText)
     )
       return null;
@@ -3540,7 +3570,7 @@ function parseLocalObservation(
       : (isOcrTableQualitativeResult(resultText) ? null : knownUnitFromResult(resultText, unitPattern) ||
         conservativeUnknownUnit(resultText)) ||
         inheritedUnit;
-  const numericMatch = isOcrTableQualitativeResult(resultText) ? null : resultText.match(
+  const numericMatch = microscopyInterval || isOcrTableQualitativeResult(resultText) ? null : resultText.match(
     /^[↑↓▲▼⬆⬇↗↘]?\s*(?:<=|>=|<|≤|>|≥)?\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)/,
   );
   const numericValue = numericMatch ? Number(numericMatch[1]) : null;
@@ -3578,7 +3608,7 @@ function parseLocalObservation(
       !/[。；;]/.test(nameCell) &&
       !itemCell.sourceLineIds.some(id => resultCell.sourceLineIds.includes(id))
     );
-    const verifiedTableFact = (explicitMeasurement || coordinateUnitFact) && (numericValue !== null || categorical || isOcrTableQualitativeResult(resultText));
+    const verifiedTableFact = (explicitMeasurement || coordinateUnitFact) && (microscopyInterval || numericValue !== null || categorical || isOcrTableQualitativeResult(resultText));
     if (!verifiedTableFact && (!section || (!categorical && !structural && !safeBodyCompositionTotal)))
       return null;
   }
@@ -4428,7 +4458,8 @@ function credibleRepeatedTableUnit(value: string, unitPattern: RegExp) {
     .replace(/\/([munpμµ]?)[lL]{2}$/, '/$1L');
   /* g/L 的 g 被 OCR 成 9 后会形成 9/L；它不是可信单位，宁可留空也不能入库。 */
   if (/^9\/[lL]$/.test(normalized)) return null;
-  const canonical = canonicalMeasurementUnit(normalized);
+  if (/^(?:个)?\/[HL]PF?$/i.test(normalized)) return normalized;
+  const canonical = canonicalMeasurementUnit(normalized.replace(/^\*10(?=[~^])/, '×10'));
   if (canonical) return canonical;
   if (new RegExp(`^(?:${unitPattern.source})$`, 'iu').test(normalized)) return normalized;
   // An explicit unit cell must be consumed in full. A substring such as g or
@@ -6414,7 +6445,10 @@ function parseLines(
             && box.left > unitHeader.right && box.left-unitHeader.right < (unitHeader.bottom-unitHeader.top)*3
             && verticalOverlap(box,unitHeader) > .5 && sourceBox.right >= box.left;
         });
-        const suffix = combined.text.match(new RegExp(`(?<unit>${unitPattern.source})${followingOrdinal ? '(?<ordinal>\\d{1,3})?' : ''}\\s*$`, 'i'));
+        // A power-of-ten unit may be attached to the upper reference bound.
+        // Require a printed multiplication sign so no bound digits are guessed.
+        const suffix = combined.text.match(/(?<unit>[*×x]10[~^]\d{1,2}\/L)$/i)
+          ?? combined.text.match(new RegExp(`(?<unit>${unitPattern.source})${followingOrdinal ? '(?<ordinal>\\d{1,3})?' : ''}\\s*$`, 'i'));
         const range = suffix ? combined.text.slice(0, suffix.index).trim() : '';
         if ((!sourceCells[unitIndex].text || !sourceCells[referenceIndex].text)
           && suffix && (!suffix.groups?.ordinal || /[lL]$/.test(suffix.groups.unit))
@@ -6446,6 +6480,23 @@ function parseLines(
           && nameBox && resultBox && nameBox.left < resultBox.left && nameBox.right >= resultBox.left
           && verticalOverlap(nameBox, resultBox) >= .55) {
           sourceCells[nameIndex] = { ...name, text: deduplicatedName };
+        }
+        // Only separate a merged alphabetic code when its box demonstrably
+        // starts in the code column and spans into the printed name column.
+        const codeHeader = headerCells[nameIndex - 1];
+        const codeBox = boxRect(codeHeader?.box);
+        const nameHeaderBox = boxRect(headerCells[nameIndex].box);
+        const joined = name.text.match(/^([A-Z]{2,}(?:-[A-Z]+)*)\s*([\u3400-\u9fff]{2,})$/);
+        if (joined && codeHeader?.text === '代码' && codeBox && nameBox && nameHeaderBox
+          && /^\d{0,3}$/.test(sourceCells[nameIndex - 1].text.trim())
+          && nameBox.left >= codeBox.left - rectHeight(codeBox) * .5 && nameBox.left <= codeBox.right
+          && nameBox.right > nameHeaderBox.left && resultBox && nameBox.right < resultBox.left) {
+          const serial = sourceCells[nameIndex - 1];
+          if (serial.text && headerCells[nameIndex - 2]?.text === '序号' && !sourceCells[nameIndex - 2].text) {
+            sourceCells[nameIndex - 2] = { ...serial, index: nameIndex - 2 };
+          }
+          sourceCells[nameIndex] = { ...name, text: joined[2] };
+          sourceCells[nameIndex - 1] = { ...name, index: nameIndex - 1, text: joined[1] };
         }
         const codeName = duplicatedOcrCodeName(sourceCells[nameIndex].text);
         if (nameIndex > 0 && /^(缩写|英文缩写|代码)$/.test(headerCells[nameIndex - 1].text)
@@ -6657,6 +6708,21 @@ function renderCompletePage(
   return `[第 ${page.pageNumber} 页]\n${page.lines.map((line) => line.text).join("\n")}`;
 }
 
+function hasInvertedTableHeader(raw: RawOcrLine[], rects: BoxRect[]) {
+  const headings = raw.flatMap(line => {
+    const text = String(line.text || '').replace(/\s+/g, '');
+    if (!/^(单位|结果|项目名称|名称|项目|检验项目|中文名称)$/.test(text)) return [];
+    const box = boxRect(line.box);
+    return box ? [{ text, box }] : [];
+  }).sort((a, b) => a.box.left - b.box.left);
+  return headings.some(({ text, box }, index) => {
+    const unit = headings[index - 1], name = headings[index + 1];
+    return text === '结果' && unit?.text === '单位' && name && /项目|名称/.test(name.text)
+      && [unit, name].every(cell => Math.abs(cell.box.top - box.top) <= 2 * rectHeight(box))
+      && rects.filter(rect => rect.bottom < box.top).length > rects.length / 2;
+  });
+}
+
 export function rebuildOcrPages(
   rows: Array<{ pageId: string; pageNumber: number; linesJson: string }>,
   options?: { patientSex?: PatientSex | null },
@@ -6692,13 +6758,14 @@ export function rebuildOcrPages(
     });
     const tall = rects.filter(rect => rectHeight(rect) > (rect.right - rect.left) * 1.5).length;
     const scalarCount = (lines: PlannedOcrLine[]) => lines.filter(line => line.candidateKind === 'scalar').length;
-    // Try quarter turns only for predominantly sideways text; consider 180°
-    // only when an apparent table has almost no usable rows. An explicit header
-    // and a material gain in verified rows are required to replace the baseline.
+    // Upside-down ranges and row numbers can look like many scalar candidates.
+    // Require a reversed header below the bulk of the rows, without verified data.
+    const invertedHeader = rects.length >= 6 && tall < rects.length * .6 && !annotated.lines.some(line => localObservationsForLine(line).length)
+      && hasInvertedTableHeader(rawCoverageLines, rects);
     const hasHeadings = rawCoverageLines.filter(line => /项目|名称|结果|参考范围/.test(String(line.text || ''))).length >= 2;
     const dispensing = hasDispensingMedicationContent(rawCoverageLines.map(line => line.text || "").join("\n"));
     const sidewaysDispensing = dispensing && tall >= rects.length * .6;
-    if (rects.length >= 6 && ((hasHeadings && (tall >= rects.length * .6 || scalarCount(annotated.lines) < 3)) || sidewaysDispensing)) {
+    if (rects.length >= 6 && (invertedHeader || (hasHeadings && (tall >= rects.length * .6 || scalarCount(annotated.lines) < 3)) || sidewaysDispensing)) {
       const width = Math.max(...rects.map(rect => rect.right));
       const height = Math.max(...rects.map(rect => rect.bottom));
       const score = (lines: PlannedOcrLine[]) => sidewaysDispensing
@@ -6715,9 +6782,14 @@ export function rebuildOcrPages(
           return { ...line, box };
         });
         const candidate = rebuild(oriented);
-        if ((!sidewaysDispensing && (!candidate.lines.some(line => line.boundary === 'table_header') || scalarCount(candidate.lines) < 2))
-          || score(candidate.lines) < baselineScore + 2
-          || score(candidate.lines) <= score(annotated.lines)) continue;
+        const headerIndex = candidate.lines.findIndex(line => line.boundary === 'table_header');
+        const recoveredTable = angle === 180 && invertedHeader && headerIndex >= 0 &&
+          candidate.lines.slice(headerIndex + 1).filter(line => line.candidateKind === 'scalar' && line.sourceCells.length >= 3).length >= 3;
+        if (!sidewaysDispensing && (headerIndex < 0 || scalarCount(candidate.lines) < 2)) continue;
+        if (!recoveredTable) {
+          const candidateScore = score(candidate.lines);
+          if (candidateScore < baselineScore + 2 || candidateScore <= score(annotated.lines)) continue;
+        }
         annotated = candidate;
         layoutRotated = true;
       }

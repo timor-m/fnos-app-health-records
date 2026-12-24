@@ -1,13 +1,15 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
-import {defineComponent} from 'vue';
-import {flushPromises,mount} from '@vue/test-utils';
+import {defineComponent,ref} from 'vue';
+import {flushPromises,mount,DOMWrapper} from '@vue/test-utils';
 import {createMemoryHistory,createRouter,type Router} from 'vue-router';
 import Issues from '../src/pages/settings/IndicatorIssuesSettingsPage.vue';
 import Feedback from '../src/pages/settings/FeedbackSettingsPage.vue';
-import {takeFeedbackDraft} from '../src/utils/feedback-service';
+import {setFeedbackDraft,takeFeedbackDraft} from '../src/utils/feedback-service';
 const mocks=vi.hoisted(()=>({request:vi.fn(),toast:vi.fn(),copy:vi.fn(),refresh:vi.fn()}));
-vi.mock('../src/utils/api',()=>({request:mocks.request}));
-vi.mock('../src/composables/useAppContext',()=>({useAppContext:()=>({refreshReminderCount:mocks.refresh})}));
+vi.mock('../src/utils/api',()=>({request:mocks.request,apiUrl:(path:string)=>'/api/'+path}));
+const selectedMemberId=ref('member-one');
+const session=ref({authenticated:true});
+vi.mock('../src/composables/useAppContext',()=>({useAppContext:()=>({refreshReminderCount:mocks.refresh,selectedMemberId,session})}));
 vi.mock('../src/composables/useToast',()=>({useToast:()=>({show:mocks.toast})}));
 vi.mock('../src/composables/useScrollLock',()=>({useScrollLock:()=>{}}));
 vi.mock('../src/utils/clipboard',()=>({copyTextToClipboard:mocks.copy}));
@@ -16,13 +18,14 @@ let rows=[issue('合成指标甲',1),issue('合成指标乙',2),issue('合成指
 let wrapper:ReturnType<typeof mount>,router:Router,fail=false;
 const submitted=()=>mocks.request.mock.calls.filter(([path,init])=>path==='feedback/tickets'&&init?.method==='POST');
 async function click(text:string){const button=wrapper.findAll('button').find(b=>b.text()===text);expect(button).toBeDefined();await button!.trigger('click');await flushPromises();await flushPromises();}
-async function render(path='/issues'){
+async function render(path='/issues',realTeleport=false){
  router=createRouter({history:createMemoryHistory(),routes:[{path:'/issues',component:Issues},{path:'/me/feedback',component:Feedback}]});
  await router.push(path);await router.isReady();
- wrapper=mount(defineComponent({template:'<RouterView v-slot="{Component}"><KeepAlive><component :is="Component"/></KeepAlive></RouterView>'}),{global:{plugins:[router],stubs:{teleport:true,ReportDetail:true,SubPageHeader:true,FeedbackImageEditor:true}}});
+ wrapper=mount(defineComponent({template:'<RouterView v-slot="{Component}"><KeepAlive><component :is="Component"/></KeepAlive></RouterView>'}),{attachTo:document.body,global:{plugins:[router],stubs:{teleport:!realTeleport,ReportDetail:true,SubPageHeader:true,FeedbackImageEditor:true}}});
  await flushPromises();
 }
 beforeEach(()=>{
+ selectedMemberId.value='member-one';session.value={authenticated:true};
  vi.clearAllMocks();takeFeedbackDraft();fail=false;
  rows=[issue('合成指标甲',1),issue('合成指标乙',2),issue('合成指标丙 7.2',3),issue('合成低可信项',4,'low_confidence')];
  mocks.copy.mockResolvedValue(true);
@@ -38,8 +41,46 @@ beforeEach(()=>{
   throw new Error('unexpected request');
  });
 });
-afterEach(()=>{wrapper?.unmount();takeFeedbackDraft();});
+afterEach(()=>{wrapper?.unmount();takeFeedbackDraft();document.body.innerHTML='';});
 describe('indicator applications use the normal feedback form',()=>{
+ it('uses the existing attachment list for report feedback and does not export local report identifiers',async()=>{
+  setFeedbackDraft({category:'problem',title:'报告指标解析不完整',description:'合成问题',attachments:[],reportSource:{reportId:'private-report',pages:[{id:'private-page',pageNumber:1}]}});
+  await render('/me/feedback?compose=report',true);const dom=new DOMWrapper(document.body);
+  expect(dom.findAll('.feedback-overlay')).toHaveLength(1);expect(dom.findAll('[role=dialog]')).toHaveLength(1);
+  expect(dom.find('.attachment-report-pages').exists()).toBe(false);
+  await dom.get('.attachment-add').trigger('click');expect(dom.get('.attachment-source-menu').text()).toContain('从当前报告添加');
+  await dom.get('.feedback-form').trigger('submit');await flushPromises();
+  expect(submitted()).toHaveLength(1);expect(submitted()[0][1].body).not.toContain('private-report');expect(submitted()[0][1].body).not.toContain('private-page');
+ });
+ it('hands processed report images to the normal form and uploads only after submit',async()=>{
+  const file=new File(['sanitized-pixels'],'feedback-page-1.png',{type:'image/png'});
+  setFeedbackDraft({category:'problem',title:'报告指标解析不完整',description:'部分项目未显示，请协助排查。',attachments:[file]});
+  const base=mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async(path:string,init?:RequestInit)=>path==='feedback/upload'?{id:15}:base(path,init));
+  await render('/me/feedback?compose=report',true);
+  const dom=new DOMWrapper(document.body);
+  expect(dom.findAll('.type-options button')[0].attributes('aria-pressed')).toBe('true');
+  expect(mocks.request.mock.calls.some(([path])=>path==='feedback/upload')).toBe(false);
+  await dom.get('.feedback-form').trigger('submit');await flushPromises();
+  expect(submitted()).toHaveLength(1);
+  const body=JSON.parse(submitted()[0][1].body);
+  expect(body.category).toBe('problem');expect(body.attachmentIds).toEqual([15]);
+  const upload=mocks.request.mock.calls.find(([path])=>path==='feedback/upload')!;
+  expect(await ((upload[1].body as FormData).get('file') as File).text()).toBe('sanitized-pixels');
+  expect(router.currentRoute.value.fullPath).toBe('/me/feedback?compose=report');
+ });
+ it('clears report attachments on member changes and prevents a late upload from creating a mixed-context ticket',async()=>{
+  setFeedbackDraft({category:'problem',title:'报告指标解析不完整',description:'合成问题',attachments:[new File(['pixels'],'safe.png',{type:'image/png'})]});
+  let complete!:(value:unknown)=>void;
+  const base=mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation((path:string,init?:RequestInit)=>path==='feedback/upload'?new Promise(resolve=>{complete=resolve;}):base(path,init));
+  await render('/me/feedback?compose=report',true);
+  const dom=new DOMWrapper(document.body);
+  await dom.get('.feedback-form').trigger('submit');await flushPromises();
+  selectedMemberId.value='member-two';await flushPromises();
+  expect(dom.findAll('.attachment-tile')).toHaveLength(0);
+  complete({id:9});await flushPromises();expect(submitted()).toHaveLength(0);
+ });
  it('opens the existing form with other feedback and submits the normal environment payload only after user action',async()=>{
   await render();const checks=wrapper.findAll('.indicator-issue-check input');
   expect(checks[2].attributes('disabled')).toBeDefined();expect(checks[3].attributes('disabled')).toBeDefined();

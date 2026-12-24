@@ -69,7 +69,10 @@ test('unsupported images and >9 selection are rejected without uploads', async (
 test('UI uses member capability, text-safe rendering, shared viewer and flexible touch dialog footer', () => {
   assert.match(panel, /v-if="canManage"/); assert.match(panel, /v-else-if="!notes.length"/);
   assert.match(panel, /v-for="note in notes"/); assert.match(panel, /v-if="note.assets.length"/);
-  assert.match(panel, /\{\{ note.contentText \}\}/); assert.doesNotMatch(panel, /v-html/);
+  const noteText = readFileSync('packages/ui/src/components/ReportNoteText.vue', 'utf8');
+  assert.match(panel, /<ReportNoteText [^>]*:text="note\.contentText"/);
+  assert.match(noteText, /\{\{ part\.text \}\}/);
+  assert.doesNotMatch(panel + noteText, /v-html/);
   assert.match(panel, /ImageViewer/); assert.match(editor, /ImageViewer/); assert.match(editor, /useUnsavedRecord/); assert.match(editor, /leave.confirmLeave/);
   assert.match(editor, /report-note-editor-body/); assert.match(editor, /footer class="form-actions report-note-editor-actions record-form-actions"/);
   assert.match(editor, /visualViewport/); assert.match(editor, /@drop.prevent/);

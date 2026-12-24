@@ -5628,3 +5628,103 @@ test('document profiles retain merged panel headings after the sampled opening p
   assert.ok(document.text.indexOf(biochemical) < document.text.indexOf('13:46:24'));
   assert.ok(document.text.indexOf(rheumatology) < document.text.indexOf('13:42:03'));
 });
+
+
+test("sideways tilted laboratory headers can span rebuilt lines without losing the upright layout", () => {
+  const cells = [
+    {text:"接收时间：2025-01-02 10:00", x:850, y:60, w:280},
+    ...["序号代号", "项目名称", "结果", "单位", "参考区间", "测定方法"].map((text,i) =>
+      ({text,x:[80,220,460,650,850,1080][i],y:100+[0,8,23,34,48,60][i],w:80})),
+    ...["白蛋白", "总蛋白", "球蛋白"].flatMap((text,row) =>
+      [String(row+1), ["ALB", "TP", "GLO"][row], text, String(31+row), "g/L", "20~80", "合成方法"].map((value,col) =>
+        ({text:value,x:[40,100,220,460,650,850,1080][col],y:200+row*70+[0,4,12,25,36,48,62][col],w:70}))),
+  ];
+  for (const angle of [90, 270]) {
+    const raw = cells.map((cell, index) => ({id:`tilted-${index}`, text:cell.text, confidence:.99,
+      box:angle===90 ? [600-cell.y-20,cell.x,600-cell.y,cell.x+cell.w]
+        : [cell.y,1200-cell.x-cell.w,cell.y+20,1200-cell.x]}));
+    const [rebuilt] = rebuildOcrPages([{pageId:"tilted",pageNumber:1,linesJson:JSON.stringify(raw)}]);
+    for (const name of ["白蛋白", "总蛋白", "球蛋白"]) {
+      const line = rebuilt.lines.find(line => line.text.includes(name));
+      assert.ok(line?.candidate, `${angle}: ${name}`);
+      assert.equal(["白蛋白", "总蛋白", "球蛋白"].filter(item => line.text.includes(item)).length, 1);
+      assert.ok(line.sourceLineIds.length >= 2);
+    }
+  }
+});
+
+test("inverted numeric rows do not outweigh a reversed laboratory header", () => {
+  const rows = [
+    ["项目名称", "结果", "参考区间", "单位"],
+    ...["甲", "乙", "丙", "丁"].map((suffix, index) =>
+      [`${index + 1}合成检测${suffix}`, String(30 + index), "20~80", "mmol/L"]),
+  ];
+  for (const inverted of [true, false]) {
+    const raw = rows.flatMap((row, i) => {
+      const y = 20 + i * 80;
+      const cells = row.map((text, j) => {
+        const x = [20, 340, 500, 660][j];
+        return { id: `r${i}c${j}`, text, confidence: .99, box: [x,y,x+100,y+24] };
+      });
+      if (i) cells.push({id:`code${i}`, text:"ABC", confidence:.99, box:[240,y,300,y+24]});
+      return cells.map(cell => {
+        const [l,t,r,b] = cell.box;
+        return inverted ? {...cell, box:[850-r,500-b,850-l,500-t]} : cell;
+      });
+    });
+    const [page] = rebuildOcrPages([{pageId:"numeric", pageNumber:1, linesJson:JSON.stringify(raw)}]);
+    assert.equal(page.lines[0].boundary, "table_header");
+    assert.equal(page.lines.filter(line => line.candidateKind === "scalar").length, 4);
+    assert.deepEqual(page.lines[1].sourceLineIds.slice().sort(), ["code1","r1c0","r1c1","r1c2","r1c3"]);
+    const region = page.lines[1].box;
+    assert.ok(Array.isArray(region));
+    assert.equal(region[1], inverted ? 376 : 100);
+  }
+});
+
+test("Chinese name columns retain combined qualitative readings without turning limits into numeric facts", () => {
+  const rows = [
+    ["序号", "中文名称", "结果", "单位", "参考值"],
+    ["1", "合成检测甲", "阴性<0.25", "U/L", "阴性 <1"],
+    ["2", "合成检测乙", "阳性2.3", "U/L", "阴性 <1"],
+    ["3", "合成检测丙", "阴性1~5", "U/L", "阴性 <1"],
+  ];
+  const raw = rows.flatMap((row,i) => row.map((text,j) => ({
+    id:`r${i}c${j}`, text, confidence:.99, box:[j*180,i*60,j*180+120,i*60+24],
+  })));
+  const [page] = rebuildOcrPages([{pageId:"combined",pageNumber:1,linesJson:JSON.stringify(raw)}]);
+  assert.deepEqual(page.lines.flatMap(localObservationsForLine).map(f => [f.itemName,f.resultText,f.numericValue]), [
+    ["合成检测甲","阴性<0.25",null], ["合成检测乙","阳性2.3",null],
+  ]);
+});
+
+test("tilted unsafe rows need corroborating headings and cannot borrow the next result", () => {
+  const read = (offset: number, unitLift = 0) => {
+    const raw = [["项目名称","结果","单位","参考区间"],["合成指标","37","g/L","20~80"]].flatMap((cells,row) =>
+      cells.map((text,column) => {
+        const x = [30,330,550,780][column];
+        const y = 10 + row * 90 + [0,24,42,60][column] + (row && column===1 ? offset : !row && column===2 ? unitLift : 0);
+        return { id: 'synthetic-'+row+'-'+column, text, confidence:.99, box:[x,y,x+80,y+24],
+          tableUnsafe:row===1,tableCell:{table:'table_0',row,column,columns:4} };
+      }));
+    return rebuildOcrPages([{pageId:'tilt',pageNumber:1,linesJson:JSON.stringify(raw)}])[0].lines.flatMap(localObservationsForLine);
+  };
+  assert.deepEqual(read(0).map(f=>f.numericValue),[37]);
+  assert.equal(read(36).length,0);
+});
+
+test("a merged code must span the code and name columns to be separated", () => {
+  function read(left:number) {
+    const raw=[["序号","代码","名称","结果","参考范围","单位"],["","1","ABC-XX 合成项目","未见","未见",""]]
+      .flatMap((cells,row)=>cells.flatMap((text,column)=>{
+        if(!text)return [];
+        const x=row && column===2?left:[10,80,210,460,660,830][column];
+        const y=20+row*60;
+        return [{id:'joined-'+row+'-'+column,text,confidence:.99,box:[x,y,column===2&&row?390:x+55,y+30],
+          tableCell:{table:'table_0',row,column,columns:6}}];
+      }));
+    return rebuildOcrPages([{pageId:'joined',pageNumber:1,linesJson:JSON.stringify(raw)}])[0].lines.find(l=>l.text.includes('合成项目'))!;
+  }
+  assert.equal(read(85).sourceCells[2].text,'合成项目');
+  assert.equal(read(210).sourceCells[2].text,'ABC-XX 合成项目');
+});

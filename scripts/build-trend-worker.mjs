@@ -14,3 +14,9 @@ await build({
     rollupOptions: {output: {entryFileNames: 'trend-snapshot-worker.mjs', codeSplitting: false}}
   }
 });
+
+await build({
+  configFile:false,publicDir:false,ssr:{noExternal:true},
+  build:{ssr:resolve('packages/server/workers/backup.ts'),outDir:resolve('.server-dist/server'),emptyOutDir:false,minify:true,
+    rollupOptions:{output:{entryFileNames:'backup-worker.mjs',codeSplitting:false}}}
+});

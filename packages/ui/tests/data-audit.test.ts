@@ -52,6 +52,7 @@ beforeEach(() => {
   fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = String(init?.method || "GET");
+    if(url.endsWith("/schedule")) return jsonResponse({settings:{enabled:false,frequency:'daily',weekday:0,time:'02:00',timeZone:'Asia/Shanghai',retain:7,rootId:'default'},nextAt:null,directory:'/data/backups/full',roots:[{id:'default',label:'默认备份目录',path:'/data/backups/full'}],deployment:'docker',latest:null,lastSuccess:null,busy:false});
     if(url.endsWith("/takeover-repair")) return jsonResponse({available:false});
     if(url.endsWith("/preflight")) return jsonResponse({token:"test-plan",warning:"账号和授权将回到备份时点，普通账号不会统一停用"});
     if (url.includes("/api/backups/") && method === "POST") {

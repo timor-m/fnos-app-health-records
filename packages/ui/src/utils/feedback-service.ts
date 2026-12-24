@@ -12,7 +12,8 @@ export function feedbackHasUnseenUpdate(version:number,seen?:number) {
   return Number.isSafeInteger(version)&&version>1&&(seen===undefined||seen<version);
 }
 export const feedbackCategory:Record<string,string>={problem:'使用问题',suggestion:'功能建议',other:'其他反馈'};
-export type FeedbackDraft = {category:'other';title:string;description:string};
+export type ReportFeedbackSource = {reportId:string;pages:Array<{id:string;pageNumber:number;rotation?:number;mimeType?:string}>};
+export type FeedbackDraft = {category:'other';title:string;description:string} | {category:'problem';title:string;description:string;attachments:File[];reportSource?:ReportFeedbackSource};
 // One navigation handoff, kept in memory rather than URLs or browser storage.
 let pendingDraft: FeedbackDraft | null = null;
 export function setFeedbackDraft(draft: FeedbackDraft) { pendingDraft = {...draft}; }

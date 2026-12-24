@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { photoTimeLabels } from '../../../shared/measurement-photo';
 import { PencilLine } from '@lucide/vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -108,6 +109,19 @@ async function associationUpdated() {
             </dl>
           </section>
           <p v-if="value.note" class="record-detail-note">{{ value.note }}</p>
+          <details v-if="value.photoHistory?.length">
+            <summary>照片识别与修改历史（{{ value.photoHistory.length }}）</summary>
+            <section v-for="entry in value.photoHistory" :key="entry.revision" class="record-detail-inset">
+              <strong>{{ entry.revision === 0 ? '原始识别' : entry.revision === 1 ? '首次确认' : '编辑后' }}</strong>
+              <p>{{ formatMedicationDate(entry.createdAt.replace(' ', 'T') + 'Z') }} · {{ entry.actor || '已注销用户' }}</p>
+              <p>测量时间 {{ entry.recordedAt ? formatMedicationDate(entry.recordedAt) : '未识别' }}</p>
+              <p v-if="entry.timeSource">时间来源 {{ photoTimeLabels[entry.timeSource] }}</p>
+              <p v-if="entry.taken">拍摄时间 {{ formatMedicationDate(entry.taken) }}</p>
+              <p v-if="entry.referenceTime">图片时间 {{ formatMedicationDate(entry.referenceTime) }}</p>
+              <p>{{ entry.items.map(item => item.displayName + ' ' + item.numericValue + ' ' + item.unit).join(' · ') || '未识别到读数' }}</p>
+              <p v-if="entry.noteChanged">备注已修改</p>
+            </section>
+          </details>
           <HealthRecordAssociations
             :subject="{ kind: 'measurement', id: recordId }"
             :open-in-place="openRelatedInPlace"

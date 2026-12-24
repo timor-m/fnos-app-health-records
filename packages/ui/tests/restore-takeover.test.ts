@@ -126,7 +126,7 @@ describe('restore authorization UX', () => {
   });
 
   it('historical repair checks original backup once, confirms once and removes its entry after success', async () => {
-    mocks.request.mockImplementation(async path => path === 'backups' ? [] : { available: true });
+    mocks.request.mockImplementation(async path => path === 'backups' ? [] : path === 'backups/takeover-repair' ? { available: true } : undefined);
     mocks.upload.mockImplementation(async (path, body: FormData) => {
       expect(path).toBe('backups/takeover-repair');
       return body.get('token') ? { memberCount: 2 } : { token: 'repair', warning: '将 2 个未分配档案授权给当前管理员。' };

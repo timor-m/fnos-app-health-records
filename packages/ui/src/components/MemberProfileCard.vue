@@ -43,7 +43,7 @@ function keydown(event:KeyboardEvent){
   if(event.key==='Escape'){event.preventDefault();close();return;}
   if(event.key!=='Tab'||!panel.value)return;
   const items=[...panel.value.querySelectorAll<HTMLElement>('button,a[href]')];
-  const first=items[0],last=items.at(-1);
+  const first=items[0],last=items[items.length - 1];
   if(event.shiftKey&&(document.activeElement===first||document.activeElement===panel.value)){event.preventDefault();last?.focus();}
   else if(!event.shiftKey&&(document.activeElement===last||document.activeElement===panel.value)){event.preventDefault();first?.focus();}
 }
@@ -96,7 +96,7 @@ onBeforeUnmount(close);
 .member-profile-body { padding:4px 16px 16px; min-height:0; overflow-y:auto; overscroll-behavior:contain; }
 .member-profile-body dl { margin:0; }
 .member-profile-body dl > div { display:grid; grid-template-columns:100px minmax(0,1fr); gap:12px; padding:10px 0; border-bottom:1px solid var(--line); }
-.member-profile-body dt { color:var(--muted); font-size:13px; line-height:22px; }
+.member-profile-body dt { color:var(--muted); font-size:12px; line-height:22px; }
 .member-profile-body dd { margin:0; color:var(--ink); font-size:14px; line-height:22px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .member-profile-hint { margin:10px 0 0; color:var(--muted); font-size:12px; line-height:20px; }
 .member-profile-modal footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 12px; flex-shrink:0; padding:10px 16px; border-top:1px solid var(--line); }

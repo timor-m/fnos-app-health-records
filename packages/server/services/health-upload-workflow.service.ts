@@ -14,6 +14,10 @@ export function validateUploadContext(user: RequestUser, memberId: string, input
     throw createError({ statusCode: 400, statusMessage: '上传来源信息无效' });
   assertMemberManage(user,memberId);
   const fields = (input || {}) as Record<string, unknown>;
+  if ((fields.ocrOnly !== undefined && typeof fields.ocrOnly !== 'boolean') || (fields.ocrOnly && fields.imageOnly))
+    throw createError({statusCode:400,statusMessage:'请选择一种处理方式'});
+  if (fields.imageOnly !== undefined && typeof fields.imageOnly !== 'boolean')
+    throw createError({ statusCode: 400, statusMessage: '图片保存方式无效' });
   const processId=textInput(fields.processId,'健康历程',100);
   if(processId&&getRecordProcess(user,processId).memberId!==memberId)throw createError({statusCode:403,statusMessage:'只能加入当前成员的健康历程'});
   const reminderId=textInput(fields.reminderId,'复查提醒',100);
@@ -24,7 +28,7 @@ export function validateUploadContext(user: RequestUser, memberId: string, input
   if(reminder?.relatedRecord&&related&&processRecordKey(reminder.relatedRecord)!==processRecordKey(related.ref))
     throw createError({statusCode:409,statusMessage:'所选记录与复查提醒来源不一致'});
   if(processId&&reminder?.processes.some(process=>process.id!==processId))throw createError({statusCode:409,statusMessage:'所选健康历程与复查提醒来源不一致'});
-  return {...(processId?{processId}:{}),...(related?{relatedRecord:related.ref}:{}),...(reminderId?{reminderId}:{})};
+  return {...(fields.ocrOnly ? {ocrOnly:true} : {}),...(fields.imageOnly ? {imageOnly:true} : {}),...(processId?{processId}:{}),...(related?{relatedRecord:related.ref}:{}),...(reminderId?{reminderId}:{})};
 }
 
 /** The upload owns the transaction, so a failed association also rolls back its report. */

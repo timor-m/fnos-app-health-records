@@ -1,3 +1,4 @@
+import {localOcrOnly} from './local-report-basics.service';
 import { appendReviewWarnings } from "./page-append-result-guard.service";
 import { normalizeReportObservations } from "./indicator-normalization.service";
 import { createHash } from "node:crypto";
@@ -623,7 +624,7 @@ function publish(b: Batch, keepIds?: string[]) {
       reportInputFingerprint(b.report_id),
       b.id,
     );
-    if (isAiExtractionConfigured()) queue(b, "ai");
+    if (!localOcrOnly(b.report_id) && isAiExtractionConfigured()) queue(b, "ai");
     else
       db.prepare(
         "UPDATE report_page_appends SET state='ocr_only',error_message='原件和 OCR 已保存，AI 未启用，旧识别结果已保留' WHERE id=?",
@@ -891,7 +892,7 @@ export async function processPageAppendJob(
       );
       if (!requiresReview) publish(b);
     } else {
-      if (!isAiExtractionConfigured()) {
+      if (localOcrOnly(b.report_id) || !isAiExtractionConfigured()) {
         db.prepare(
           "UPDATE report_page_appends SET state='ocr_only' WHERE id=?",
         ).run(b.id);

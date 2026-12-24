@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue';
 import { Plus, Pencil, Trash2 } from '@lucide/vue';
 import ImageViewer, { type ImageViewerPage } from './ImageViewer.vue';
+import ReportNoteText from './ReportNoteText.vue';
 import ReportNoteEditor from './ReportNoteEditor.vue';
 import { request, apiUrl } from '../utils/api';
 import { formatDatabaseTimeWithYear } from '../utils/time';
@@ -68,7 +69,7 @@ function remove(note: ReportNote) {
     <ol v-else class="report-notes-timeline">
       <li v-for="note in notes" :key="note.id" class="report-note-card">
         <header><time>{{ formatDatabaseTimeWithYear(note.createdAt) }}</time><small v-if="note.updatedAt !== note.createdAt">已编辑</small></header>
-        <p v-if="note.contentText" class="report-note-text">{{ note.contentText }}</p>
+        <ReportNoteText v-if="note.contentText" :text="note.contentText" />
         <div v-if="note.assets.length" class="report-note-images">
           <button v-for="(asset, index) in note.assets" :key="asset.id" type="button" :aria-label="`查看图片 ${index + 1}`" @click="preview(note, index)">
             <img :src="imageUrl(note, asset.id)" :alt="asset.originalName" loading="lazy" />

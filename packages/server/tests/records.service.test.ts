@@ -444,13 +444,13 @@ test("creates backups with on-storage staging and reports detailed failure reaso
     db.prepare("INSERT INTO users (id, display_name, is_gateway_admin) VALUES (?, ?, 1)")
       .run(manager.id, manager.displayName);
 
-    // 上次异常中断遗留的暂存目录会在新备份前清理
+    // 只清理本次任务的暂存目录，保留无法确认归属的目录
     mkdirSync(join(storageDir, "backups", ".staging-stale"), { recursive: true });
     const backup = createBackup(manager);
     assert.equal(existsSync(backup.path), true);
     const stagingLeftovers = readdirSync(join(storageDir, "backups"))
       .filter((name) => name.startsWith(".staging-"));
-    assert.deepEqual(stagingLeftovers, []);
+    assert.deepEqual(stagingLeftovers, [".staging-stale"]);
 
     // 存储目录不可写时返回可定位的中文错误明细（root 下 chmod 不生效，跳过）
     if (typeof process.getuid === "function" && process.getuid() !== 0) {

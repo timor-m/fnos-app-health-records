@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const measurementDraftTables = ['measurement_sessions', 'measurement_observations'] as const;
+export const measurementDraftTables = ['measurement_sessions', 'measurement_observations', 'measurement_photo_history'] as const;
 
 export const measurementDraftSchemaSql = `
 CREATE TABLE IF NOT EXISTS measurement_sessions (
@@ -32,6 +32,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS measurement_sessions_request_key_idx
 CREATE UNIQUE INDEX IF NOT EXISTS measurement_sessions_external_ref_idx
   ON measurement_sessions(member_id, device_id, external_ref)
   WHERE deleted_at IS NULL AND external_ref IS NOT NULL AND device_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS measurement_photo_history (
+  session_id TEXT NOT NULL REFERENCES measurement_sessions(id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL CHECK (revision >= 0),
+  actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  snapshot_json TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (session_id, revision)
+);
 
 CREATE TABLE IF NOT EXISTS measurement_observations (
   id TEXT PRIMARY KEY,

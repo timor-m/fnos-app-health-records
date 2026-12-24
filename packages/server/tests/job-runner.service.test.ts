@@ -1751,7 +1751,7 @@ test("manual AI rerun atomically replaces generated results, preserves manual fi
       performingDepartment: "",
       reportingDepartment: "",
       bodyPart: "",
-      reportIssuedAt: "",
+      reportIssuedAt: "2026-08-06",
       examinedAt: "",
       clinicalDiagnosis: "",
       purpose: "",
@@ -2904,4 +2904,68 @@ test('failed supplemental calls preserve old results and stop instead of repeati
     assert.equal(await processNextJob(worker,ai),false);
     assert.equal(modes.length,2);
   });
+});
+
+for (const mode of ['disabled','unconfigured','legacy-local'] as const) test(`OCR fills missing basics and respects manual edits: ${mode}`, async () => {
+  await withDatabase(async () => {
+    const legacy = mode === 'legacy-local';
+    if (mode !== 'unconfigured') saveAiSettings({ enabled:legacy, baseUrl:"https://ai.example.test/v1", textModel:"test", apiKey:"test-secret" });
+    const upload = createUpload(manager,"runner-member",[{originalName:"local.png",data:pngBytes()}],undefined,legacy ? {ocrOnly:true} : undefined);
+    const worker: WorkerExecutor = async request => request.action === "thumbnail"
+      ? {ok:true,width:240,height:320}
+      : {ok:true,lines:["合成测试医院","超声检查报告单","就诊科室：测试科","报告日期：2025年2月3日","检查日期：2025-02-02"].map((text,i)=>({id:String(i),text,confidence:.99}))};
+    await processNextJob(worker);
+    await processNextJob(worker);
+    const db=getDatabase();
+    assert.equal(db.prepare("SELECT count(*) AS n FROM processing_jobs WHERE job_type='ai_extract'").get()?.n,0);
+    const report=getReportDetail(manager,upload.reportId);
+    assert.equal(report.title,"超声检查报告单");
+    assert.equal(report.hospitalName,"合成测试医院");
+    assert.equal(report.reportType,"ultrasound");
+    assert.equal(report.departmentName,"测试科");
+    assert.equal(report.examinedAt,"2025-02-02");
+    assert.equal(report.reportIssuedAt,"2025-02-03");
+    updateReportFields(manager,upload.reportId,{title:'人工核对标题',reportType:'ultrasound', reportIssuedAt:''});
+    assert.equal(reprocessReportOcrAndAi(manager,upload.reportId).aiWillRun,false);
+    await processNextJob(worker);
+    assert.equal(getReportDetail(manager,upload.reportId).title,'人工核对标题');
+    // Detail may display the examination date as a fallback. Check the stored issue date.
+    assert.equal(db.prepare("SELECT report_issued_at FROM reports WHERE id=?").get(upload.reportId)?.report_issued_at,null);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM processing_jobs WHERE job_type='ai_extract'").get()?.n,0);
+    saveAiSettings({ enabled:true, baseUrl:"https://ai.example.test/v1", textModel:"test", apiKey:"test-secret" });
+    const {previewAiBatchMaintenance}=await import("../services/ai-batch-maintenance.service.ts");
+    assert.equal(previewAiBatchMaintenance(manager,{memberId:"runner-member",mode:"all"}).eligible,legacy ? 0 : 1);
+    if(legacy) assert.throws(()=>queueManualAiExtraction(manager,upload.reportId),/本地 OCR/);
+  });
+});
+
+test("local OCR keeps ambiguous fields blank and validates calendar dates",async()=>{
+  const {localBasics}=await import("../services/local-report-basics.service.ts");
+  const result=localBasics([["检验报告单","检验项目：合成项目","检查日期：2025-02-29","报告日期：2025-01-01"],
+    ["报告日期：2025-01-02","采样时间：","2025/01/01 09:10"]]);
+  assert.equal(result.title,"合成项目报告");
+  assert.equal(result.reportIssuedAt,undefined);
+  assert.equal(result.examinedAt,undefined);
+  assert.equal(result.sampledAt,"2025-01-01 09:10:00");
+});
+
+test('local OCR prioritizes overall dates regardless of page order and keeps compatible precision', async () => {
+  const { localBasics } = await import('../services/local-report-basics.service.ts');
+  const pages = [
+    ['检查日期：2025-01-03', '报告时间：2025-01-05 08:10'],
+    ['体检日期：2025年1月2日', '终检时间：', '2025-01-06 11:20'],
+    ['检查时间：2025-01-04 13:20', '报告日期：2025-01-04'],
+  ];
+  for (const ordered of [pages, [...pages].reverse()]) {
+    const result = localBasics(ordered);
+    assert.equal(result.reportIssuedAt, '2025-01-06 11:20:00');
+    assert.equal(result.examinedAt, '2025-01-02');
+  }
+  const conflict = localBasics([...pages, ['终检日期：2025-01-07', '体检日期：2025-01-03']]);
+  assert.equal(conflict.reportIssuedAt, undefined);
+  assert.equal(conflict.examinedAt, undefined);
+  const repeated = localBasics([['报 告 日 期：20250106', '报告生成时间：2025-01-06 11:20']]);
+  assert.equal(repeated.reportIssuedAt, '2025-01-06 11:20:00');
+  assert.equal(localBasics([['检查时间：2025-01-02 11:10', '检查时间：2025-01-02 15:20']]).examinedAt, '2025-01-02');
+  assert.equal(localBasics([['采样时间：2025-01-02', '出生日期：2025-01-01']]).reportIssuedAt, undefined);
 });

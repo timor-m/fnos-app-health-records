@@ -97,3 +97,7 @@ test("row-number alignment never misfires on real content", () => {
   // 缺名称格的纯数值行不允许左移出"假名称"
   assert.deepEqual(mappedOcrResultCells("1 | 4.57 | mg/L", header), []);
 });
+
+test('recognizes the explicit Chinese name heading after a serial column', () => {
+  assert.equal(isExplicitOcrTableHeader('序号 | 中文名称 | 结果 | 单位 | 参考值'), true);
+});

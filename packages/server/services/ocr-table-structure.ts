@@ -23,11 +23,15 @@ const administrativeLabel = /(?:姓名|日期|时间|签名|审核|医生|标本
 const tableEndLabel = /^(?:建议与解释|建议|备注|解释|说明|报告说明)\s*[:：]?$/;
 const recognitionMarker = /^(?:[【[]\s*(?:深圳|全国)?(?:HR|R)\s*[】\]]|(?:深圳|全国)\s*HR)$/i;
 const numericResultText = /^[↑↓▲▼⬆⬇↗↘]?\s*(?:<=|>=|[<>≤≥])?\s*[-+]?\d+(?:\s*\.\s*\d+)?(?:[eE][-+]?\d+)?(?:\s*[-~～]\s*\d+(?:\.\d+)?)?\s*[%‰↑↓▲▼⬆⬇↗↘]?$/;
-const qualitativeResultText = /^(?:[-+±]{1,3}|[1-4]\+|(?:阴性|阳性|弱阳性)(?:\s*\(\s*(?:[1-4]\+[-+±−—]*|[-+±−—]{1,3})\s*\))?|正常|异常|无(?:特殊)?|未见(?:异常)?|未查见|未检出|透明|清亮|浑浊|[浅深棕褐黄红黑绿白灰淡]{1,3}色|稀便|糊状|软便|硬便|成形|不成形)\s*[↑↓▲▼⬆⬇↗↘]?$/;
+const qualitativeResultText = /^(?:[-+±]{1,3}|[1-4]\+|(?:阴性|阳性|弱阳性)(?:\s*\(\s*(?:[1-4]\+[-+±−—]*|[-+±−—]{1,3})\s*\))?|正常|异常|无(?:特殊)?|未见(?:异常)?|未查见|未检出|透明|清亮|[微稍轻][浑混浊]|[微稍轻]?[浑混]浊|[浅深棕褐黄红黑绿白灰淡]{1,3}色|稀便|糊状|软便|硬便|成形|不成形)\s*[↑↓▲▼⬆⬇↗↘]?$/;
 
 /** Recognize only complete result cells; preserve the printed value separately. */
 export function isOcrTableQualitativeResult(value: string) {
-  return qualitativeResultText.test(value.normalize('NFKC').trim());
+  const text = value.normalize('NFKC').trim();
+  // Keep a printed qualitative label and its reading together. A limit
+  // following the label must never become an exact numeric observation.
+  return qualitativeResultText.test(text) ||
+    /^(?:阴性|阳性|弱阳性)\s*(?:<=|>=|[<>≤≥])?\s*\d+(?:\.\d+)?$/.test(text);
 }
 function isResultText(value: string) {
   return numericResultText.test(value.normalize('NFKC').trim()) || isOcrTableQualitativeResult(value);
@@ -63,7 +67,7 @@ export function recoverHeaderAlignedTable<T extends PositionedText>(
   const originalLines = lines;
   lines = lines.flatMap((line): T[] => {
     const text = String(line.text || '').normalize('NFKC').replace(/\s+/g, '');
-    const labels = text.match(/项目名称|检验项目|检测项目|测定项目|参考范围|参考区间|参考值|本次结果|检验结果|检查结果|结果|单位|序号|序|名称|项目/g);
+    const labels = text.match(/项目名称|检验项目|检测项目|测定项目|参考范围|参考区间|参考值|本次结果|检验结果|检查结果|结果|单位|序号|代号|序|名称|项目/g);
     const box = geometry(line.box);
     if (!labels || labels.length < 2 || labels.join('') !== text || !box
       || box.right - box.left < box.height * 2 || validOcrTableCell(line.tableCell)) return [line];
@@ -212,8 +216,11 @@ export function recoverHeaderAlignedTable<T extends PositionedText>(
       const firstEdge = nameCol === 0
         ? (previousPanelHeader ? (previousPanelHeader.box.right + first.box.left) / 2 : 0)
         : previousPanelHeader ? (previousPanelHeader.box.right + first.box.left) / 2 : first.box.left - height;
+      const codeBeforeResult = headers[resultCols[0] - 1]?.text === '英文缩写';
       const edges = [firstEdge, ...headers.slice(1).map((item, index) =>
-        index + 1 === nameCol && prefixHeader.test(headers[index].text)
+        codeBeforeResult && (index + 1 === resultCols[0] || index === resultCols[0])
+          ? (headers[index].box.x + item.box.x) / 2
+          : index + 1 === nameCol && prefixHeader.test(headers[index].text)
           ? headers[index].box.right + height / 2
           : (item.text === '单位' && /^(参考范围|参考值|参考区间)$/.test(headers[index].text))
             || (headers[index].text === '单位' && /^(参考范围|参考值|参考区间)$/.test(item.text))
@@ -222,6 +229,13 @@ export function recoverHeaderAlignedTable<T extends PositionedText>(
         ? nextPanel.box.left : last.box.right + height / 2];
       if (edges.some((edge, i) => i > 0 && edge <= edges[i - 1])) continue;
       const column = (item: typeof anchor) => {
+        // A long abbreviation can extend past the midpoint between headings.
+        // Keep it out of the result cell only when it starts under the code
+        // heading, is centred left of the result heading and is not a value.
+        const resultCol = resultCols[0];
+        if (codeBeforeResult && item.box.left >= edges[resultCol - 1]
+          && item.box.left < edges[resultCol] && item.box.x < headers[resultCol].box.left
+          && /^[a-z][a-z0-9./%#-]*$/i.test(item.text) && !isResultText(item.text)) return resultCol - 1;
         if (item.box.left >= edges[nameCol] && item.box.left < edges[nameCol + 1] && /\p{L}/u.test(item.text)) return nameCol;
         const index = edges.findIndex((edge, i) => item.box.x >= edge && item.box.x < edges[i + 1]);
         return index === 0 && first.text === '序号' && !/^\d{1,3}$/.test(item.text) ? -1 : index;
@@ -329,8 +343,16 @@ export function recoverHeaderAlignedTable<T extends PositionedText>(
           && name.box.right >= result.box.left && name.box.left < result.box.left;
         const duplicatedCode = nameCol > 0 && prefixHeader.test(headers[nameCol - 1].text)
           && duplicatedOcrCodeName(name.text) && name.box.left < edges[nameCol] && name.box.right > edges[nameCol];
+        // A code and its Chinese name may share one box. It can straddle
+        // those two columns only, never the independently boxed result.
+        const combinedName = nameCol > 0 && headers[nameCol - 1].text === '代码'
+          && name.box.left >= edges[nameCol - 1] && name.box.left < edges[nameCol]
+          && name.box.right > edges[nameCol] && nameCol + 1 === resultCols[0] && results.length === 1
+          && name.box.right <= Math.min(headers[nameCol + 1].box.left, results[0].box.left)
+          && /^[a-z][a-z0-9.-]*\s*[\u3400-\u9fff]+$/i.test(name.text)
+          && !sameRow.some(item => column(item) === nameCol - 1 && !/^\d{1,3}$/.test(item.text));
         const crossed = [name, ...results].some(item => {
-          if (item === name && (duplicatedResult || duplicatedCode || gluedCodeResult)) return false;
+          if (item === name && (duplicatedResult || duplicatedCode || combinedName || gluedCodeResult)) return false;
           const col = column(item);
           return (Math.min(item.box.right, edges[col + 1]) - Math.max(item.box.left, edges[col])) / (item.box.right - item.box.left) < .8;
         });

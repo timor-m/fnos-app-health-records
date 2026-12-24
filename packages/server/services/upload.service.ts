@@ -20,7 +20,6 @@ import {
 const maxFileCount = 1000;
 import { maxUploadFileBytes as maxFileBytes } from '../../shared/upload-limits';
 const maxTotalBytes = 2 * 1024 * 1024 * 1024;
-const pipelineVersion = "upload-v1";
 
 export type UploadInputFile = {
   originalName: string;
@@ -221,6 +220,9 @@ function createValidatedUpload(
   }
   const context = validateUploadContext(user, memberId, inputContext);
   const db = getDatabase();
+  if (context.imageOnly && validated.some(file => file.detected.kind !== 'image'))
+    throw createError({statusCode:400,statusMessage:'仅保存图片模式不支持 PDF'});
+  const pipelineVersion = context.ocrOnly ? 'local-ocr-v1' : context.imageOnly ? 'image-only-v1' : 'upload-v1';
   const readReceipt = () => requestKey ? db.prepare(
     'SELECT member_id, content_hash, report_id, response_json FROM upload_receipts WHERE user_id = ? AND request_key = ?'
   ).get(user.id, requestKey) as { member_id: string; content_hash: string; report_id: string | null; response_json: string } | undefined : undefined;
@@ -238,7 +240,7 @@ function createValidatedUpload(
     if (commit) runInTransaction(db, () => commit(result));
     return result;
   }
-  const reportTitle = "待识别报告";
+  const reportTitle = context.imageOnly ? "图片资料" : "待识别报告";
   const reportId = createId("report");
   const relativeDirectory = join("reports", memberId, reportId);
   const absoluteDirectory = join(getAppConfig().storageDir, relativeDirectory);
@@ -297,7 +299,7 @@ function createValidatedUpload(
         page.id, reportId, page.pageNumber, page.originalName, page.storagePath,
         page.mimeType, page.fileSize, page.sha256, page.rotation, page.kind === "pdf" ? 1 : null
       );
-      const jobTypes = page.kind === "pdf" ? ["pdf_extract", "thumbnail"] : ["thumbnail", "ocr"];
+      const jobTypes = context.imageOnly ? ["thumbnail"] : page.kind === "pdf" ? ["pdf_extract", "thumbnail"] : ["thumbnail", "ocr"];
       for (const jobType of jobTypes) {
         const jobId = createId("job");
         insertJob.run(
@@ -329,7 +331,9 @@ function createValidatedUpload(
       status: "queued" as const,
       title: reportTitle,
       pageCount: prepared.length,
-      jobCount: prepared.length * 2,
+      jobCount: prepared.length * (context.imageOnly ? 1 : 2),
+      ...(context.ocrOnly ? {ocrOnly:true} : {}),
+      ...(context.imageOnly ? {imageOnly:true} : {}),
       pages: prepared.map(({ id, pageNumber, originalName, mimeType, fileSize, rotation }) => ({
         id, pageNumber, originalName, mimeType, fileSize, rotation
       }))
@@ -522,6 +526,6 @@ export function listProcessingJobs(user: RequestUser, reportId: string) {
 
 /** Save a record and its new original in the same database transaction and file cleanup boundary. */
 export function createUploadFromStagedFilesWithCommit(user: RequestUser, memberId: string, files: LocalUploadInputFile[],
-  requestKey: string, commit: (upload: UploadCreated) => void) {
-  return createValidatedUpload(user, memberId, validateLocalFiles(files), 'browser_upload', requestKey, undefined, commit);
+  requestKey: string, commit: (upload: UploadCreated) => void, context?: HealthUploadContext) {
+  return createValidatedUpload(user, memberId, validateLocalFiles(files), 'browser_upload', requestKey, context, commit);
 }

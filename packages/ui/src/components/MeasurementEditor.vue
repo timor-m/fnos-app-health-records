@@ -437,6 +437,7 @@ async function cancel() {
   </form>
 </template>
 
+<style scoped src="./MeasurementFields.css"></style>
 <style scoped>
 .measurement-editor {
   display: grid;
@@ -444,27 +445,6 @@ async function cancel() {
   width: min(720px, 100%);
   min-width: 0;
   margin-inline: auto;
-}
-.measurement-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 14px;
-  min-width: 0;
-}
-.measurement-grid.is-single,
-.measurement-grid.is-single-meta {
-  grid-template-columns: minmax(0, 1fr);
-}
-.measurement-field {
-  display: grid;
-  align-content: start;
-  gap: 6px;
-  min-width: 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-.measurement-field.is-full {
-  grid-column: 1 / -1;
 }
 .measurement-field-heading {
   display: flex;
@@ -492,48 +472,9 @@ async function cancel() {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
-.measurement-value {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-}
-.measurement-value:focus-within {
-  border-color: var(--brand);
-  box-shadow: 0 0 0 3px var(--brand-soft);
-}
-.measurement-value > input {
-  width: 0;
-  flex: 1;
-  min-width: 0;
-  min-height: 44px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-size: 14px;
-  line-height: 20px;
-  outline: none;
-  box-shadow: none;
-}
-.measurement-value > span {
-  flex-shrink: 0;
-  padding-right: 12px;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 18px;
-  white-space: nowrap;
-}
 .measurement-field :deep(.form-select-trigger) {
   width: 100%;
   min-height: 44px;
-}
-.measurement-field :deep(.datetime-picker) {
-  width: 100%;
 }
 .measurement-field textarea {
   width: 100%;
@@ -558,10 +499,5 @@ async function cancel() {
   font-size: 12px;
   line-height: 18px;
   color: var(--muted);
-}
-@media (max-width: 760px) {
-  .measurement-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 </style>
