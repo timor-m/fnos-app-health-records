@@ -616,6 +616,17 @@ describe("ReportDetail 核对指标模式", () => {
     wrapper.unmount();
   });
 
+  it("显示已确认的原件校对与推断单位来源", async () => {
+    fetchMock.mockImplementation(async input => String(input).includes("/reports/r1") ? jsonResponse({
+      ...detailPayload, observations: [{...observation,manualReviewed:true,agentReview:{disposition:"verify",unitSource:"inferred",reason:"核对来源"}}]
+    }) : jsonResponse([]));
+    const wrapper=mount(ReportDetail,{props:{reportId:"r1",variant:"panel"},global:{stubs:{teleport:true,RouterLink:true,ReportNotesPanel:true}}});
+    await flushPromises();
+    expect(wrapper.get(".observation-source-label").text()).toContain("推断单位");
+    expect(wrapper.text()).toContain("Agent 校对已确认");
+    wrapper.unmount();
+  });
+
   it("打开核对弹窗时直接展示编辑面板，且不查询任务进度", async () => {
     const wrapper = await mountReview("obs-1");
     expect(wrapper.find(".observation-edit-panel.is-open").exists()).toBe(true);

@@ -1,6 +1,8 @@
 export type IdentityProvider = "fnos_gateway" | "local" | "development";
 
 export type RequestUser = {
+  /** Server-created MCP restriction, never populated from client identity fields. */
+  agentMemberIds?: readonly string[];
   id: string;
   displayName: string;
   /** Original UID from the trusted fnOS gateway; never use the mapped application ID for platform ACLs. */

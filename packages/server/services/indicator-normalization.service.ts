@@ -17,7 +17,7 @@ import {
 import { parseDictionaryReferenceRange } from "./observation-interpretation.service";
 import { assertMemberManage } from "./member.service";
 import { assessObservationReference, referenceColumnRole } from "./observation-reference.service";
-import { linkedObservationUnitQuotes } from "./observation-unit-evidence.service";
+import { linkedObservationUnitQuotes, type createUnitIndexReader } from "./observation-unit-evidence.service";
 import { unitFromResultCell } from "./measurement-units.service";
 
 export function activeIndicatorNormalizationVersion() {
@@ -48,6 +48,7 @@ type ObservationRow = {
   evidenceJson?: string;
   hasAiExtraction?: number;
   manualReviewed?: number;
+  reviewDisposition?: string;
   manualCanonicalKey?: string | null;
   manualReviewedBy?: string | null;
   manualReviewedAt?: string | null;
@@ -321,6 +322,13 @@ const immunoglobulinIsotypePattern = /^Ig[GMAED][1-4]?$/i;
  * 生成跨机构通用名称候选。只拆解形如 WBC、NEUT%、ALT 的指标代码，
  * 不移除空腹/餐后、高切/低切、百分比/绝对值等医学条件。
  */
+/** Only a side on the source label can disambiguate a paired ABI measurement. */
+export function ankleIndexKey(label:string) {
+  const name=label.normalize('NFKC').replace(/\s/g,'');
+  const side=name.match(/^(?:踝[臂肱]指数|ABI)\(([左右])(?:侧|踝|侧踝)?\)$/i)?.[1];
+  return side==='左'?'vascular_abi_left':side==='右'?'vascular_abi_right':null;
+}
+
 export function indicatorNameCandidates(value: string | null | undefined) {
   // Only remove edge footnote markers from lookup candidates; keep persisted source
   // names, internal operators and measurement qualifiers intact.
@@ -334,6 +342,8 @@ export function indicatorNameCandidates(value: string | null | undefined) {
     const compact = compactIndicatorKey(candidate);
     if (compact) candidates.add(compact);
   };
+  const ankleKey=ankleIndexKey(value||'');
+  if(ankleKey)add(ankleKey==='vascular_abi_left'?'左侧踝肱指数':'右侧踝肱指数');
   add(cleaned.code);
   // An exactly repeated Chinese label may carry footnotes on both copies.
   // Generate a lookup candidate only; retain the source name and all qualifiers.
@@ -958,7 +968,7 @@ function visionOnlyEvidence(row: Pick<ObservationRow, "evidenceJson">) {
   }
 }
 
-function observationEvidenceQualityIssue(row: ObservationRow) {
+function observationEvidenceQualityIssue(row: ObservationRow, regions?: string[], unitIndex?: ReturnType<typeof createUnitIndexReader>) {
   // 内存待落库项与未经过 AI 持久化链路的历史/手工数据不套用本闸门。
   if (row.evidenceJson === undefined || !row.hasAiExtraction) return null;
   const manuallyReviewed = Boolean(row.manualReviewed);
@@ -984,7 +994,7 @@ function observationEvidenceQualityIssue(row: ObservationRow) {
     .map(compactObservationEvidence)
     .filter((value) => value.length >= 2);
   const numericValue = row.numericValue ?? parseNumericResultText(row.resultText);
-  const resultRegions = observationResultEvidence(row);
+  const resultRegions = regions ?? observationResultEvidence(row);
   const sourceNumbers = resultRegions.map(leadingMeasurementNumber).filter((value): value is number => value !== null);
   const nameBackReferenced = !nameCandidates.length || nameSearchQuotes.some((quote) =>
     nameCandidates.some((name) => quote.includes(name) || name.includes(quote))
@@ -1060,7 +1070,7 @@ function observationEvidenceQualityIssue(row: ObservationRow) {
       return unitCandidates.some(unit => unitText.startsWith(unit)
         && !/[a-zµμ/]/i.test(unitText.slice(unit.length, unit.length + 1)));
     })
-      || linkedObservationUnitQuotes(row.reportId, row.evidenceJson)
+      || linkedObservationUnitQuotes(row.reportId, row.evidenceJson, unitIndex)
         .some(containsUnit);
     if (!unitAnchored) {
       return "结果单位无法回指 OCR 证据，禁止进入默认趋势";
@@ -1079,7 +1089,7 @@ export function assessTrendAdmission(input: {
   canonicalUnit?: string | null;
   hasAiExtraction?: number; manualReviewed?: number | boolean;
   hospitalName?: string | null; reportType?: string; reportIssuedAt?: string | null;
-}) {
+}, unitIndex?: ReturnType<typeof createUnitIndexReader>) {
   const deny = (reason: string) => ({ eligible: false, kind: null, reason } as const);
   if (input.normalizationQuality === 'excluded' || isPolicyFilteredNormalization(input.normalizationMatchedBy || '')) {
     return deny(input.normalizationExcludedReason || '已排除或不适用数值趋势');
@@ -1120,7 +1130,7 @@ export function assessTrendAdmission(input: {
     hasLostMeasurementBound(input.resultText, value, quote))) return deny('OCR 证据包含同值的限值表达，需人工确认是否为实测数值');
   if (!input.manualReviewed && boundRegions.some(quote =>
     hasLostMeasurementInterval(value, quote))) return deny('OCR 证据包含同值的区间表达，需人工确认是否为实测数值');
-  const issue = observationEvidenceQualityIssue(row);
+  const issue = observationEvidenceQualityIssue(row, resultRegions, unitIndex);
   if (issue) return deny(issue);
   if (standard) return { eligible: true, kind: 'standard', reason: bound.comparator ? '限值结果，已保留趋势记录，不参与精确变化计算' : null } as const;
   const noise = functionalDeviceObservationExclusionReason(row) || observationNoiseExclusionReason(row);
@@ -1188,6 +1198,10 @@ export function convertUnit(canonicalKey: string, value: number, fromUnit: strin
   fromUnit = normalizeUnit(fromUnit);
   toUnit = normalizeUnit(toUnit);
   if (value === null || !fromUnit || !toUnit || fromUnit === toUnit) return value;
+  // 1 microgram per millilitre equals 1 milligram per litre. Retain the original unit.
+  if(canonicalKey==='laboratory_cholic_acid' &&
+    ((/^[μu]g\/ml$/i.test(fromUnit)&&toUnit==='mg/L') ||
+     (/^[μu]g\/ml$/i.test(toUnit)&&fromUnit==='mg/L')))return value;
   // Total T4: Mayo Clinic Laboratories SI conversion, 1 μg/dL = 12.87 nmol/L.
   // This analyte-specific mass/molar factor must not apply to free T4 or total T3.
   if (canonicalKey === "thyroid_t4_total" && fromUnit === "μg/dL" && toUnit === "nmol/L") return value * 12.87;
@@ -1441,7 +1455,9 @@ function normalizeObservationAutomatically(row: ObservationRow): NormalizationRe
     const urine = /尿常规|尿沉渣|尿镜检|尿液|尿标本|^尿$|\burine\b/i.test(text);
     const stool = /便常规|粪便|大便|\bstool\b/i.test(text);
     const blood = /血常规|全血|血清|血浆|\bblood\b/i.test(text);
-    const count = Number(urine) + Number(stool) + Number(blood);
+    const semen = /精液|精子形态|精子分析|\bsemen\b/i.test(text);
+    const count = Number(urine) + Number(stool) + Number(blood) + Number(semen);
+    if(semen&&count===1)return 'semen';
     return count === 1 ? urine ? 'urine' : stool ? 'stool' : 'blood'
       : count > 1 ? 'mixed' : null;
   };
@@ -1453,7 +1469,10 @@ function normalizeObservationAutomatically(row: ObservationRow): NormalizationRe
   const isotypesIn = (value: string) => (value.match(/Ig[GMAED][1-4]?(?![a-z\d])/gi) || [])
     .map((value) => value.toLowerCase());
   const sourceIsotypes = isotypesIn(`${row.itemName} ${row.itemCode || ""}`);
+  const ankleKey=ankleIndexKey(row.itemName);
   const candidates = candidateAliases(row).filter(({ alias }) => {
+    if(ankleKey && alias.canonicalKey.startsWith('vascular_abi') && alias.canonicalKey!==ankleKey)return false;
+    if(specimen==='semen' && /^(?:cbc|urine|stool)_/.test(alias.canonicalKey))return false;
     // Explicit qualitative tests cannot borrow a quantitative identity through a shared code or AI name.
     if (/定性/.test(row.itemName) && alias.valueType === 'numeric') return false;
     // An isotype is part of antibody identity, even when a generic code or AI name also matches.
@@ -1848,6 +1867,11 @@ function manuallyConfirmedNormalization(
 function normalizeObservationWithReadyCatalogUnchecked(row: ObservationRow): NormalizationResult {
   const automatic = normalizeObservationAutomatically(row);
   const decision = governanceDecisionForObservation(row);
+  if(row.reviewDisposition && ['duplicate','technical','qualitative'].includes(row.reviewDisposition)){
+    const reason=row.reviewDisposition==='duplicate'?'经确认排除重复记录':'经确认仅保留于报告';
+    return {...automatic,quality:'excluded',matchedBy:'agent_record_only',matchReason:reason,excludedReason:reason,
+      reviewStatus:'excluded',sourceOrigin:'manual_exclusion',reviewedBy:row.manualReviewedBy??null,reviewedAt:row.manualReviewedAt??null};
+  }
   if (decision?.action === "exclude") {
     return {
       ...automatic, quality: "excluded", matchedBy: "manual_exclusion",
@@ -1980,7 +2004,7 @@ export function refreshDisplayFlagWithDictionaryReference(observationId: string,
       o.evidence_json AS evidenceJson,
       o.display_abnormal_flag AS displayAbnormalFlag, o.abnormal_conflict AS abnormalConflict,
       EXISTS (SELECT 1 FROM report_extractions e WHERE e.report_id = o.report_id) AS hasAiExtraction,
-      EXISTS (SELECT 1 FROM observation_field_overrides v WHERE v.observation_id = o.id) AS manualReviewed,
+      EXISTS (SELECT 1 FROM observation_field_overrides v WHERE v.observation_id = o.id AND COALESCE(json_extract(v.fields_json,'$._agentImported'),0)=0) AS manualReviewed,
       c.reference_range_json AS dictionaryReferenceJson
     FROM observations o
     LEFT JOIN indicator_catalog c ON c.id = ?
@@ -2037,7 +2061,7 @@ export function refreshDisplayFlagWithDictionaryReference(observationId: string,
   `).run(derived.displayAbnormalFlag, conflict, observationId);
 }
 
-function upsertNormalization(result: NormalizationResult) {
+function upsertNormalization(result: NormalizationResult, preservePins = false) {
   const db = getDatabase();
   const previous = db.prepare(`
     SELECT n.canonical_key AS canonicalKey, n.canonical_unit AS canonicalUnit, r.member_id AS memberId
@@ -2109,6 +2133,7 @@ function upsertNormalization(result: NormalizationResult) {
     governedOrPolicyResolved ? result.canonicalKey || result.matchedBy || result.reviewStatus : null
   );
   refreshDisplayFlagWithDictionaryReference(result.observationId, result.indicatorId);
+  if (preservePins) return 0;
   return migrateTrendPinsAfterNormalizationChange({
     memberId: previous?.memberId || null,
     oldCanonicalKey: previous?.canonicalKey || null,
@@ -2257,7 +2282,7 @@ function synchronizeUnmatchedNamePool() {
   `).run();
 }
 
-function observationRowsForReport(reportId: string) {
+function observationRowsForReport(reportId: string, observationId?: string) {
   return getDatabase().prepare(`
     SELECT o.id, o.report_id AS reportId, o.section_name AS sectionName, o.item_code AS itemCode,
       o.item_name AS itemName, o.normalized_name AS normalizedName, o.result_text AS resultText,
@@ -2265,7 +2290,8 @@ function observationRowsForReport(reportId: string) {
       o.reference_high AS referenceHigh, o.reference_text AS referenceText, o.evidence_json AS evidenceJson,
       o.method, o.examination_modality AS examinationModality, o.measurement_site AS measurementSite, o.measurement_laterality AS measurementLaterality,
       EXISTS (SELECT 1 FROM report_extractions extraction WHERE extraction.report_id = o.report_id) AS hasAiExtraction,
-      EXISTS (SELECT 1 FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualReviewed,
+      EXISTS (SELECT 1 FROM observation_field_overrides override WHERE override.observation_id = o.id AND COALESCE(json_extract(override.fields_json,'$._agentImported'),0)=0) AS manualReviewed,
+      (SELECT json_extract(v.fields_json,'$._agentReview.disposition') FROM observation_field_overrides v WHERE v.observation_id=o.id) AS reviewDisposition,
       (SELECT canonical_key FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualCanonicalKey,
       (SELECT updated_by FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualReviewedBy,
       (SELECT updated_at FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualReviewedAt,
@@ -2274,8 +2300,24 @@ function observationRowsForReport(reportId: string) {
       r.performing_department AS performingDepartment, r.reporting_department AS reportingDepartment
     FROM observations o
     JOIN reports r ON r.id = o.report_id
-    WHERE o.report_id = ?
-  `).all(reportId) as ObservationRow[];
+    WHERE o.report_id = ? ${observationId ? "AND o.id = ?" : ""}
+  `).all(reportId, ...(observationId ? [observationId] : [])) as ObservationRow[];
+}
+
+// Manual overrides are deliberately excluded from legacy OCR unit repair.
+// Keep the other observations and their review decisions untouched.
+export function normalizeEditedObservation(reportId: string, observationId: string, options: { preservePins?: boolean } = {}) {
+  const rows = observationRowsForReport(reportId, observationId);
+  if (rows.length !== 1 || (!rows[0].manualReviewed && !options.preservePins)) throw new Error('Missing edited observation');
+  if (options.preservePins) {
+    // Reversible report edits should not change another user's pinned series.
+    ensureBuiltinIndicatorCatalog();
+    upsertNormalization(normalizeObservationWithReadyCatalog(rows[0]), true);
+  } else collectNormalizationResult(rows);
+}
+
+export function restoreUnmatchedOccurrence(observationId: string, previouslyUnmatched: boolean) {
+  updateUnmatchedNameOccurrence(observationId, previouslyUnmatched ? null : 'resolved');
 }
 
 function staleBuiltinNormalizationRows() {
@@ -2286,7 +2328,8 @@ function staleBuiltinNormalizationRows() {
       o.reference_high AS referenceHigh, o.reference_text AS referenceText, o.evidence_json AS evidenceJson,
       o.method, o.examination_modality AS examinationModality, o.measurement_site AS measurementSite, o.measurement_laterality AS measurementLaterality,
       EXISTS (SELECT 1 FROM report_extractions extraction WHERE extraction.report_id = o.report_id) AS hasAiExtraction,
-      EXISTS (SELECT 1 FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualReviewed,
+      EXISTS (SELECT 1 FROM observation_field_overrides override WHERE override.observation_id = o.id AND COALESCE(json_extract(override.fields_json,'$._agentImported'),0)=0) AS manualReviewed,
+      (SELECT json_extract(v.fields_json,'$._agentReview.disposition') FROM observation_field_overrides v WHERE v.observation_id=o.id) AS reviewDisposition,
       (SELECT canonical_key FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualCanonicalKey,
       (SELECT updated_by FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualReviewedBy,
       (SELECT updated_at FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualReviewedAt,
@@ -2318,7 +2361,8 @@ function pendingObservationRowsForReport(reportId: string) {
       o.reference_high AS referenceHigh, o.reference_text AS referenceText, o.evidence_json AS evidenceJson,
       o.method, o.examination_modality AS examinationModality, o.measurement_site AS measurementSite, o.measurement_laterality AS measurementLaterality,
       EXISTS (SELECT 1 FROM report_extractions extraction WHERE extraction.report_id = o.report_id) AS hasAiExtraction,
-      EXISTS (SELECT 1 FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualReviewed,
+      EXISTS (SELECT 1 FROM observation_field_overrides override WHERE override.observation_id = o.id AND COALESCE(json_extract(override.fields_json,'$._agentImported'),0)=0) AS manualReviewed,
+      (SELECT json_extract(v.fields_json,'$._agentReview.disposition') FROM observation_field_overrides v WHERE v.observation_id=o.id) AS reviewDisposition,
       (SELECT canonical_key FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualCanonicalKey,
       (SELECT updated_by FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualReviewedBy,
       (SELECT updated_at FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualReviewedAt,
@@ -2757,7 +2801,7 @@ export function listIndicatorNormalizationIssues(user: RequestUser): IndicatorNo
       report.id AS reportId, observation.item_name AS itemName, observation.numeric_value AS numericValue,
       observation.evidence_json AS evidenceJson,
       EXISTS (SELECT 1 FROM report_extractions x WHERE x.report_id = report.id) AS hasAiExtraction,
-      EXISTS (SELECT 1 FROM observation_field_overrides x WHERE x.observation_id = observation.id) AS manualReviewed,
+      EXISTS (SELECT 1 FROM observation_field_overrides x WHERE x.observation_id = observation.id AND COALESCE(json_extract(x.fields_json,'$._agentImported'),0)=0) AS manualReviewed,
       EXISTS (SELECT 1 FROM member_permissions mp WHERE mp.member_id = report.member_id AND mp.user_id = ? AND mp.permission = 'manager') AS canManage,
       pool.raw_name AS rawName, pool.normalized_name AS normalizedName,
       observation.result_text AS resultText, pool.unit, pool.section_name AS sectionName,
@@ -2925,7 +2969,8 @@ function observationRowsForIds(observationIds: string[]) {
       o.reference_high AS referenceHigh, o.reference_text AS referenceText, o.evidence_json AS evidenceJson,
       o.method, o.examination_modality AS examinationModality, o.measurement_site AS measurementSite, o.measurement_laterality AS measurementLaterality,
       EXISTS (SELECT 1 FROM report_extractions extraction WHERE extraction.report_id = o.report_id) AS hasAiExtraction,
-      EXISTS (SELECT 1 FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualReviewed,
+      EXISTS (SELECT 1 FROM observation_field_overrides override WHERE override.observation_id = o.id AND COALESCE(json_extract(override.fields_json,'$._agentImported'),0)=0) AS manualReviewed,
+      (SELECT json_extract(v.fields_json,'$._agentReview.disposition') FROM observation_field_overrides v WHERE v.observation_id=o.id) AS reviewDisposition,
       (SELECT canonical_key FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualCanonicalKey,
       (SELECT updated_by FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualReviewedBy,
       (SELECT updated_at FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualReviewedAt,
@@ -2945,7 +2990,8 @@ function allActiveObservationRows() {
       o.reference_high AS referenceHigh, o.reference_text AS referenceText, o.evidence_json AS evidenceJson,
       o.method, o.examination_modality AS examinationModality, o.measurement_site AS measurementSite, o.measurement_laterality AS measurementLaterality,
       EXISTS (SELECT 1 FROM report_extractions extraction WHERE extraction.report_id = o.report_id) AS hasAiExtraction,
-      EXISTS (SELECT 1 FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualReviewed,
+      EXISTS (SELECT 1 FROM observation_field_overrides override WHERE override.observation_id = o.id AND COALESCE(json_extract(override.fields_json,'$._agentImported'),0)=0) AS manualReviewed,
+      (SELECT json_extract(v.fields_json,'$._agentReview.disposition') FROM observation_field_overrides v WHERE v.observation_id=o.id) AS reviewDisposition,
       (SELECT canonical_key FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualCanonicalKey,
       (SELECT updated_by FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualReviewedBy,
       (SELECT updated_at FROM observation_field_overrides override WHERE override.observation_id = o.id) AS manualReviewedAt,

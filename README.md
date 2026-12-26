@@ -138,3 +138,7 @@ docs/                        用户、开发和运维文档
 ```
 
 本地免签与 GitHub Actions 正式签名的命令、产物命名及 Secrets 配置见 [FPK 签名说明](docs/FPK_SIGNING.md)。
+
+### MCP 连接
+
+支持按成员和操作授权的 MCP 日常读写、报告上传及网页确认。默认关闭，接入方式与验证命令见 [MCP 使用说明](docs/MCP_USAGE.md)。

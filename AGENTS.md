@@ -133,3 +133,15 @@ npm run dictionary:build
 - 执行了哪些测试和构建检查。
 - 哪些检查因环境、网络或外部服务未执行。
 - 是否存在需要用户在 fnOS、Docker、远程字典服务或 GitHub Actions 中继续验证的事项。
+
+<!-- health-records-mcp:start -->
+## 本机健康档案 MCP 接入
+
+涉及本机健康档案 MCP 连接时，若 `.health-records-mcp/agent.md` 存在，先读取该说明，并执行：
+
+```bash
+python3 .health-records-mcp/agent-update.py --directory .health-records-mcp --check
+```
+
+有说明更新时按说明执行 `--update`，重新读取说明并刷新授权内工具。更新器自身变化时先下载、校验并审阅，不能直接执行新代码。不保存 Token、不自动扩权、不创建后台任务，接入自检默认只读。若本机说明尚未安装，参照 `docs/MCP_USAGE.md` 接入。
+<!-- health-records-mcp:end -->

@@ -1,3 +1,4 @@
+import { ensureAgentDraft, needsAgentDraft } from './agent-draft';
 import {needsMemberProfileDraft,ensureMemberProfileDraft} from './member-profile-draft';
 import {needsIndicatorViewsDraft,ensureIndicatorViewsDraft} from './indicator-views-draft';
 import {ensureBoneDensityDraft,needsBoneDensityDraft} from './bone-density-draft';
@@ -28,6 +29,8 @@ import {
   ensureClinicalFactColumns,
   ensureIndicatorDictionaryColumns,
   ensureIndicatorGovernanceSchema,
+  indicatorGovernanceSchemaSql,
+  indicatorGovernanceHistorySchemaSql,
   ensureLocalAccountColumns,
   ensureMemberBloodTypeColumns,
   ensureObservationDisplayFlagColumns,
@@ -96,6 +99,22 @@ function ensureStorageDirectories(storageDir: string) {
   for (const directory of ["db", "reports", "thumbnails", "backups", "logs", "models", "secrets", "config"]) {
     mkdirSync(join(storageDir, directory), { recursive: true });
   }
+}
+
+// The historical upgrade also backfills every normalization. Replaying that
+// UPDATE on a current database overwrites provenance and dirties all trends.
+function ensureExistingGovernanceSchema(db: DatabaseSync) {
+  const columns = tableColumnNames(db, "observation_normalizations");
+  if (!["source_origin", "source_name", "alias_source", "review_status", "reviewed_by", "reviewed_at"]
+    .every(name => columns.has(name))) {
+    ensureIndicatorGovernanceSchema(db);
+    return;
+  }
+  db.exec(indicatorGovernanceSchemaSql);
+  if (!tableColumnNames(db, "indicator_governance_decisions").has("alias_id")) {
+    db.exec("ALTER TABLE indicator_governance_decisions ADD COLUMN alias_id TEXT");
+  }
+  db.exec(indicatorGovernanceHistorySchemaSql);
 }
 
 function tableExists(db: DatabaseSync, tableName: string) {
@@ -305,6 +324,7 @@ function migrate(db: DatabaseSync, storageDir: string, databasePath: string) {
       ensureHealthWorkflowDraft(db);
       ensureDoctorContextDraft(db);
       ensureMemberProfileDraft(db);
+      ensureAgentDraft(db);
       ensureBoneDensityDraft(db);
       ensureIndicatorViewsDraft(db);
       ensureTrendSnapshotDraft(db);
@@ -353,7 +373,7 @@ function migrate(db: DatabaseSync, storageDir: string, databasePath: string) {
 
   const pendingMigrations = databaseMigrations.filter((migration) => migration.version > currentVersion);
   // Complete older v17 test drafts without renumbering their existing records.
-  const needsStructureRepair = !tableExists(db, "member_merges") || !tableExists(db, "feedback_sync_state") || !tableExists(db, "feedback_notifications") || !tableExists(db, "feedback_notification_reads") || !tableExists(db, "examination_duplicate_decisions") || !tableExists(db, "report_examinations") || !tableExists(db, "observation_examinations") || !tableExists(db, "morphology_finding_examinations") || !tableExists(db, "report_examination_state") || !tableExists(db, "report_duplicate_runtime") || !tableColumnNames(db,"report_duplicate_runtime").has("continue_job_id") || !tableExists(db, "report_page_appends") || !tableColumnNames(db,"report_page_appends").has("confirmation_hash") || !tableColumnNames(db,"report_page_appends").has("input_hash") || !tableColumnNames(db,"report_page_append_files").has("error_message") || !tableExists(db, "file_gc_members") || !tableColumnNames(db, "member_permissions").has("can_manage_sharing") || !tableColumnNames(db, "report_pages").has("ocr_rotation") || pendingMigrations.length > 0 || !tableExists(db, "indicator_groups") || !tableExists(db, "indicator_group_members") || !tableExists(db, "report_notes") || !tableExists(db, "report_note_assets") || !tableExists(db, "upload_receipts")
+  const needsStructureRepair = needsAgentDraft(db) || !tableExists(db, "member_merges") || !tableExists(db, "feedback_sync_state") || !tableExists(db, "feedback_notifications") || !tableExists(db, "feedback_notification_reads") || !tableExists(db, "examination_duplicate_decisions") || !tableExists(db, "report_examinations") || !tableExists(db, "observation_examinations") || !tableExists(db, "morphology_finding_examinations") || !tableExists(db, "report_examination_state") || !tableExists(db, "report_duplicate_runtime") || !tableColumnNames(db,"report_duplicate_runtime").has("continue_job_id") || !tableExists(db, "report_page_appends") || !tableColumnNames(db,"report_page_appends").has("confirmation_hash") || !tableColumnNames(db,"report_page_appends").has("input_hash") || !tableColumnNames(db,"report_page_append_files").has("error_message") || !tableExists(db, "file_gc_members") || !tableColumnNames(db, "member_permissions").has("can_manage_sharing") || !tableColumnNames(db, "report_pages").has("ocr_rotation") || pendingMigrations.length > 0 || !tableExists(db, "indicator_groups") || !tableExists(db, "indicator_group_members") || !tableExists(db, "report_notes") || !tableExists(db, "report_note_assets") || !tableExists(db, "upload_receipts")
     || !tableExists(db, "institution_trend_auto_rules") || !tableExists(db, "institution_trend_auto_decisions")
     || !tableExists(db, "health_events") || !tableExists(db, "health_event_resources")
     || !tableExists(db, "health_episodes") || needsHealthProcessRepair(db) || needsHealthWorkflowDraft(db) || needsHealthUploadRepair(db) || medicationDraftNeedsRepair(db) || measurementDraftNeedsRepair(db) || healthCategoryNeedsRepair(db) || needsHealthRecordProcessDraft(db) || needsIndicatorViewsDraft(db) || needsBoneDensityDraft(db) || needsDoctorContextDraft(db) || needsMemberProfileDraft(db) || needsTrendSnapshotDraft(db) || needsReportCombinationDraft(db);
@@ -389,7 +409,7 @@ function migrate(db: DatabaseSync, storageDir: string, databasePath: string) {
       ensureIndicatorDictionaryColumns(db);
       ensureMemberBloodTypeColumns(db);
       ensureObservationDisplayFlagColumns(db);
-      ensureIndicatorGovernanceSchema(db);
+      ensureExistingGovernanceSchema(db);
       ensureLocalAccountColumns(db);
       ensureMemberSharingDraft(db);
       ensureMemberMergeDraft(db);
@@ -401,6 +421,7 @@ function migrate(db: DatabaseSync, storageDir: string, databasePath: string) {
       ensureHealthWorkflowDraft(db);
       ensureDoctorContextDraft(db);
       ensureMemberProfileDraft(db);
+      ensureAgentDraft(db);
       ensureBoneDensityDraft(db);
       ensureIndicatorViewsDraft(db);
       ensureTrendSnapshotDraft(db);

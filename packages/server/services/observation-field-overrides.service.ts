@@ -13,7 +13,7 @@ import { rollbackAfterError, runInTransaction, getDatabase } from "../database/c
 import type { RequestUser } from "../domain/request-user";
 import { createId } from "../utils/identifier";
 import { assertMemberManage } from "./member.service";
-import { ensureBuiltinIndicatorCatalog, normalizeReportObservations } from "./indicator-normalization.service";
+import { ensureBuiltinIndicatorCatalog, normalizeEditedObservation, normalizeReportObservations } from "./indicator-normalization.service";
 import { deriveObservationDisplayAbnormal } from "./observation-interpretation.service";
 
 export type EditableObservationFields = {
@@ -137,7 +137,7 @@ export function applyObservationFieldOverrides(
     const fields = parseFields(row.fieldsJson);
     if (!fields) continue;
     result.push({
-      observation: { ...fields, normalizedName: null, method: fields.method || "manual", evidence: savedSourceEvidence(row, reportId) },
+      observation: { ...fields, normalizedName: null, method: fields.method || (JSON.parse(row.fieldsJson)._agentImported ? null : "manual"), evidence: savedSourceEvidence(row, reportId) },
       overrideId: row.id,
       manualCreated: Boolean(row.isManualCreated),
     });
@@ -261,7 +261,7 @@ function selectedSourceEvidence(reportId: string, input: Record<string, unknown>
   return [{pageId:page.id,pageNumber:page.pageNumber,quote:'',...(region ? {manualRegion:{...region,pageSha256:page.sha256}} : {})}];
 }
 
-export function createManualObservation(user: RequestUser, reportId: string, input: Record<string, unknown>) {
+export function createManualObservation(user: RequestUser, reportId: string, input: Record<string, unknown>, options: { deferNormalization?: boolean } = {}) {
   const report = managedReport(user, reportId);
   const fields = validatedFields(input);
   const canonicalKey = validatedCanonicalKey(input);
@@ -297,7 +297,7 @@ export function createManualObservation(user: RequestUser, reportId: string, inp
       fields: [...Object.keys(fields), ...(canonicalKey ? ["canonicalKey"] : []), ...(selectedEvidence !== undefined ? ["source"] : [])],
     }));
   });
-  normalizeReportObservations(reportId);
+  if (!options.deferNormalization) normalizeReportObservations(reportId);
   return observationId;
 }
 
@@ -340,6 +340,8 @@ export function updateManualObservation(
   const changedFields = (Object.keys(fields) as Array<keyof EditableObservationFields>)
     .filter((key) => (current[key] ?? null) !== (fields[key] ?? null));
   if ((current.currentCanonicalKey || null) !== canonicalKey) changedFields.push("canonicalKey" as keyof EditableObservationFields);
+  // First-time dictionary installation needs its own transaction.
+  if (!options.deferNormalization) ensureBuiltinIndicatorCatalog();
   runInTransaction(db, () => {
     if (input.expectedSourceVersion !== undefined) {
       const version = db.prepare('SELECT source_version AS version FROM reports WHERE id=?').get(reportId) as {version:number};
@@ -384,8 +386,8 @@ export function updateManualObservation(
       INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, detail_json)
       VALUES (?, ?, 'observation.manual_update', 'observation', ?, ?)
     `).run(createId("audit"), user.id, observationId, JSON.stringify({ memberId: report.memberId, reportId, fields: changedFields }));
+    if (!options.deferNormalization) normalizeEditedObservation(reportId, observationId);
   });
-  if (!options.deferNormalization) normalizeReportObservations(reportId);
 }
 
 export function deleteManualObservation(user: RequestUser, reportId: string, observationId: string) {

@@ -380,6 +380,7 @@ export function setMembersPermission(user: RequestUser, input: PermissionInput &
 
 export function assertMemberAccess(user: RequestUser, memberId: string) {
   requireAuthenticated(user);
+  if (user.agentMemberIds && !user.agentMemberIds.includes(memberId)) throw createError({statusCode:403,statusMessage:"连接未获准访问该成员"});
   if (getDatabase().prepare(`SELECT 1 FROM identity_recovery_pending WHERE user_id=?
     UNION ALL SELECT 1 FROM local_accounts WHERE user_id=? AND disabled_at IS NOT NULL`).get(user.id,user.id)) throw createError({statusCode:403,statusMessage:"当前账号身份不可用"});
   const row = getDatabase().prepare(`
@@ -402,5 +403,6 @@ export function assertMemberManage(user: RequestUser, memberId: string) {
 export function memberAccessSql(user:RequestUser,expression:string,manage=false) {
  if(!user.authenticated) return '0';
  const id="'"+user.id.replaceAll("'","''")+"'";
- return `EXISTS(SELECT 1 FROM member_permissions access JOIN health_members access_member ON access_member.id=access.member_id WHERE access.member_id=${expression} AND access.user_id=${id} AND access_member.deleted_at IS NULL ${manage?"AND access.permission='manager'":''})`;
+ const scope=user.agentMemberIds ? (user.agentMemberIds.length ? ` AND ${expression} IN (${user.agentMemberIds.map(value=>"'"+value.replaceAll("'","''")+"'").join(',')})` : ' AND 0') : '';
+ return `EXISTS(SELECT 1 FROM member_permissions access JOIN health_members access_member ON access_member.id=access.member_id WHERE access.member_id=${expression} AND access.user_id=${id} AND access_member.deleted_at IS NULL ${manage?"AND access.permission='manager'":''}${scope})`;
 }

@@ -89,3 +89,25 @@ it('readers open the report without an editing shortcut',async()=>{
  expect(wrapper.findComponent({name:'ReportDetail'}).exists()).toBe(false);
  expect(wrapper.findComponent({name:'ReportDetailModal'}).props('reportId')).toBe('report');
 });
+
+it('waits for the saved revision and keeps review open through layout scroll',async()=>{
+ await open();
+ const normal=request.getMockImplementation()!;
+ request.mockImplementation((path:string,init?:RequestInit)=>{
+  if(path.startsWith('trends/snapshot/status') && version===1)return Promise.resolve({version,status:'updating'});
+  if(path==='trends/snapshot/details' && version===2)return Promise.resolve({version,items:[{
+   key:snapshotKey(item),data:{excludedPoints:[{...point,resultText:'已校对',reportSourceVersion:8}]}
+  }]});
+  return normal(path,init);
+ });
+ await wrapper.get('.trend-excluded-point button').trigger('click');
+ const editor=wrapper.findComponent({name:'ReportDetail'});
+ editor.vm.$emit('updated');editor.vm.$emit('close');await flushPromises();
+ await wrapper.get('.trend-review-toggle').trigger('click');await flushPromises();
+ expect(wrapper.text()).toContain('正在更新未纳入记录');
+ expect(wrapper.find('.trend-excluded-point').exists()).toBe(false);
+ window.dispatchEvent(new Event('scroll'));
+ version=2;await vi.advanceTimersByTimeAsync(250);await flushPromises();
+ expect(wrapper.get('.trend-excluded-point').text()).toContain('已校对');
+ expect(request.mock.calls.filter(([path])=>path==='trends/snapshot/details')).toHaveLength(2);
+});

@@ -1,3 +1,4 @@
+import AgentSettingsPage from './pages/settings/AgentSettingsPage.vue';
 import NewVaccinationPage from './pages/NewVaccinationPage.vue';
 import MemberMergeSettingsPage from "./pages/settings/MemberMergeSettingsPage.vue";
 import { createRouter, createWebHistory } from "vue-router";
@@ -39,6 +40,7 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
 const router = createRouter({
   history: createWebHistory(base),
   routes: [
+    {path:"/me/agent",component:AgentSettingsPage,meta:{title:"MCP / Agent 接入"}},
     { path: "/", redirect: "/overview" },
     { path: "/overview", component: OverviewPage, meta: { title: "概览" } },
     { path: "/events", component: HealthEventsPage, meta: { title: "记录", subtitle: "报告、影像、症状、监测、用药与接种" } },

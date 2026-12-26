@@ -586,6 +586,7 @@ export type Observation = {
   displayTier: "primary" | "secondary" | "governance_only";
   displayCategory: "standardized" | "medical_candidate" | "technical_measurement" | "qualitative_finding" | "governance_noise";
   displayReason: string | null;
+  agentReview?: import('../../../shared/observation-review').AgentReview;
   manualReviewed?: boolean;
   requiresVisualReview?: boolean;
   manualCreated?: boolean;
@@ -1197,6 +1198,7 @@ export type ReportStructuredSection = {
 };
 
 export type ReportDetail = ReportSummary & {
+  ingestionSource?: "mcp_structured" | null;
   originalNarrativeSourceStatus?: "no_pages" | "missing_ocr" | "ready";
   observationDisplayOrder?: {pages:Record<string,string[]>;revision:string|null};
   combinationUndo?: {id:string;sourceTitle:string;createdAt:string}|null;

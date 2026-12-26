@@ -59,6 +59,7 @@ const reminderBadge = computed(() => {
       <RouterLink v-else to="/me/duplicates"><GitMerge :size="20" /><div><strong>重复报告检测</strong><span>查找重复报告，核对后合并或清理</span></div><ChevronRight :size="18" /></RouterLink>
       <RouterLink v-if="app.session.value?.isAdmin" to="/me/runtime"><ServerCog :size="20" /><div><strong>运行与识别</strong><span>OCR 环境、端口与任务队列</span></div><ChevronRight :size="18" /></RouterLink>
       <RouterLink v-if="app.session.value?.isAdmin" to="/me/ai"><Bot :size="20" /><div><strong>AI 解析模型</strong><span>模型地址、密钥与视觉增强</span></div><ChevronRight :size="18" /></RouterLink>
+      <RouterLink to="/me/agent"><Bot :size="20" /><div><strong>MCP / Agent 接入</strong><span>客户端连接、授权范围与调用审计</span></div><ChevronRight :size="18" /></RouterLink>
       <RouterLink to="/me/feedback"><MessageSquare :size="20" /><div><strong>反馈与进度</strong><span>提交问题、查看处理进度</span></div><ChevronRight :size="18" /></RouterLink>
       <RouterLink to="/me/about"><Info :size="20" /><div><strong>关于</strong><span>应用版本、运行环境与源代码</span></div><ChevronRight :size="18" /></RouterLink>
       <button v-if="app.session.value?.provider === 'local'" type="button" class="settings-menu-action danger-menu-action" @click="app.logout">

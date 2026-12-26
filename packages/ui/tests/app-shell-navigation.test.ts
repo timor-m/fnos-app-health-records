@@ -1,4 +1,4 @@
-import { shallowMount } from '@vue/test-utils';
+import { flushPromises, shallowMount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { reactive, ref } from 'vue';
 import AppShell from '../src/layouts/AppShell.vue';
@@ -172,4 +172,14 @@ it('uses a bounded touch layout only for vaccination entry and retains bottom na
  mocks.route.path=mocks.route.fullPath='/add/vaccination';await wrapper.vm.$nextTick();expect(wrapper.classes()).toContain('is-vaccination-entry');
  expect(wrapper.get('nav[aria-label="触屏导航"]').findAll('a')).toHaveLength(4);
  mocks.route.path=mocks.route.fullPath='/events';await wrapper.vm.$nextTick();expect(wrapper.classes()).not.toContain('is-vaccination-entry');wrapper.unmount();
+});
+
+it.each(['development', 'local', 'fnos_gateway'])('checks automatic setup for %s administrators', async provider => {
+  mocks.app.session.value.provider = provider;
+  mocks.request.mockResolvedValue({ ocrInstalled: true, aiConfigured: false, guideDismissed: false });
+  const wrapper = mountShell();
+  await flushPromises();
+  expect(mocks.request.mock.calls.some(([path]) => path === 'setup/status')).toBe(provider !== 'development');
+  expect(wrapper.find('setup-guide-modal-stub').exists()).toBe(provider !== 'development');
+  wrapper.unmount();
 });

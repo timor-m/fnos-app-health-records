@@ -54,14 +54,24 @@ export function measurementEvidenceRegions(quote: string, names: string[]): stri
     if (/^(?:参考范围|参考区间|参考值|正常范围|reference)/i.test(cell)) continue;
     for (const name of anchors) {
       const pattern = [...name].map(char => char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
-      let matched = new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}])`, 'iu').exec(cell);
-      if (!matched) {
+      // Reuse the Unicode boundary expressions. Compiling Unicode property
+      // tables into a separate regexp for each OCR name dominates large reports.
+      let end = -1;
+      for (const match of cell.matchAll(new RegExp(`(?=(${pattern}))`, 'giu'))) {
+        const start = match.index!;
+        if (/[\p{L}\p{N}]$/iu.test(cell.slice(0, start))) continue;
+        const after = start + match[1].length;
+        if (/^\p{L}/iu.test(cell.slice(after))) continue;
+        end = after;
+        break;
+      }
+      if (end < 0 && /^\d/.test(cell)) {
         // Only a leading table ordinal may be removed; preserve numeric medical qualifiers.
         const ordinal = new RegExp(`^\\d{1,3}\\s*${pattern}(?![\\p{L}])`, 'iu').exec(cell);
-        if (ordinal && cleanIndicatorName(ordinal[0], {tableOrdinal: true}).name.replace(/\s+/g, '') === name) matched = ordinal;
+        if (ordinal && cleanIndicatorName(ordinal[0], {tableOrdinal: true}).name.replace(/\s+/g, '') === name) end = ordinal[0].length;
       }
-      if (!matched) continue;
-      const remainder = cell.slice(matched.index + matched[0].length).replace(/^[):：\s]+/, '').split(reference)[0].trim();
+      if (end < 0) continue;
+      const remainder = cell.slice(end).replace(/^[):：\s]+/, '').split(reference)[0].trim();
       // A printed abbreviation in parentheses may follow the full project name.
       const inline = remainder.replace(/^\([a-z][a-z0-9+%#-]*\)/i, '');
       if (leadingMeasurementNumber(inline) !== null || /^(?:阴性|阳性|弱阳性|未检出|正常|异常)/.test(inline)) {

@@ -167,6 +167,13 @@ export async function runTrendSnapshotTasksOnce() {
   } finally { running = false; }
 }
 
+export function wakeTrendSnapshotRunner() {
+  if (!timer || running) return;
+  setImmediate(() => {
+    if (timer) void runTrendSnapshotTasksOnce().catch(() => {});
+  });
+}
+
 export function startTrendSnapshotRunner() {
   if (timer) return;
   timer = setInterval(() => { void runTrendSnapshotTasksOnce().catch(() => {}); }, 500);

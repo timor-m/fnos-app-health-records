@@ -1,6 +1,6 @@
 {
   "name": "fnos-app-health-records",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "description": "Self-hosted family health records, medication tracking and care timelines",
   "type": "module",
   "author": {
@@ -60,12 +60,19 @@
     "duplicates:evaluate": "tsx scripts/evaluate-report-duplicates.ts",
     "pack:fpk:dev": "npm run download:fnpack && npm run pack:app && bash scripts/pack-fpk.sh --nosign",
     "test:packaging": "node --test tests/packaging.test.mjs",
-    "check:ci": "npm run validate:release && npm test && npm run test:duplicates:benchmark && npm run typecheck && npm run pack:fpk:dev"
+    "check:ci": "npm run validate:release && npm test && npm run test:duplicates:benchmark && npm run typecheck && npm run pack:fpk:dev",
+    "validate:mcp": "tsx scripts/validate-mcp-coverage.ts",
+    "test:mcp": "tsx --test packages/server/tests/agent-mcp.service.test.ts packages/server/tests/agent-onboarding.service.test.ts",
+    "test:mcp:instance": "node scripts/test-mcp.mjs",
+    "test:mcp:agent": "node scripts/test-mcp.mjs --codex",
+    "test:mcp:docker": "node scripts/test-mcp.mjs --docker"
   },
   "dependencies": {
     "@lucide/vue": "^1.25.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@trimjs/web-app": "^0.4.2",
     "@vitejs/plugin-vue": "^6.0.7",
+    "ajv": "^8.20.0",
     "busboy": "^1.6.0",
     "concurrently": "^9.2.4",
     "h3": "2.0.1-rc.22",
@@ -79,7 +86,6 @@
     "@types/busboy": "^1.5.4",
     "@types/node": "^24.0.0",
     "@vue/test-utils": "^2.5.0",
-    "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "happy-dom": "^20.14.5",
     "tsx": "^4.20.6",

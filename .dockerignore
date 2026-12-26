@@ -13,6 +13,7 @@ node_modules
 npm-debug.log*
 *.fpk
 *.tar.gz
-docs
+docs/*
+!docs/MCP_USAGE.md
 secrets
 packages/server/tests

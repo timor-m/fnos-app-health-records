@@ -1,3 +1,4 @@
+import { agentSchemaSql } from './agent-draft';
 import {indicatorViewsSchemaSql} from './indicator-views-draft';
 import {reportCombinationSchemaSql} from './report-combination-draft';
 import {trendSnapshotSchemaSql} from './trend-snapshot-draft';
@@ -621,4 +622,5 @@ ${measurementDraftSchemaSql}
 ${healthCategorySchemaSql}
 ${healthRecordProcessSchemaSql}
 ${trendSnapshotSchemaSql}
+${agentSchemaSql}
 `;

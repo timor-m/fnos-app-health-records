@@ -94,7 +94,7 @@ const snapshots = useTrendSnapshots(() => app.selectedMemberId.value, () => ({
   query: query.value, group: groupFilter.value, attention: attentionFilter.value,viewId:indicatorViewId.value,indicatorKey:props.focusedIndicatorKey,
   ...(reportTypeFilter.value === 'all' ? {} : {reportType:reportTypeFilter.value})
 }));
-const {series, groups: groupTree, loading, error: loadError, filtering} = snapshots;
+const {series, reviewRefreshing, groups: groupTree, loading, error: loadError, filtering} = snapshots;
 let filterTimer: ReturnType<typeof setTimeout> | null = null;
 let filterSequence=0;
 const filterMaskVisible=ref(false);
@@ -740,6 +740,12 @@ function detailsOpen(item: TrendSeries) {
 }
 
 
+// Snapshot publication can move the page as chart heights change. The review
+// dialog has a fixed backdrop and should stay open through that scroll.
+function onDetailScroll() {
+  if(detailMode.value !== "review")closeDetails();
+}
+
 function closeDetails() {
   activeDetailKey.value = null;
   detailPopoverStyle.value = {};
@@ -798,7 +804,7 @@ function toggleDetails(item: TrendSnapshotItem, event: MouseEvent, mode: "detail
   detailPopoverStyle.value = frame.style;
   detailMode.value = mode;
   activeDetailKey.value = key;
-  if (mode === "review") void snapshots.ensureDetails(item);
+  if (mode === "review" && !reviewRefreshing.value) void snapshots.ensureDetails(item);
 }
 
 
@@ -808,7 +814,8 @@ function reviewExcludedPoint(point: TrendExcludedPoint) {
   if (app.selectedMember?.value?.permission !== "manager") { openReport(point.reportId); return; }
   excludedReviewTarget.value = {reportId:point.reportId,observationId:point.observationId};
 }
-watch([snapshots.version, () => series.value, activeDetailKey, detailMode], () => {
+watch([snapshots.version, () => series.value, activeDetailKey, detailMode, reviewRefreshing], () => {
+  if(reviewRefreshing.value)return;
   const item = series.value.find(entry => seriesKey(entry) === activeDetailKey.value);
   if (detailMode.value === "review" && item && !item.detailLoaded && !snapshots.detailPending.value.has(snapshots.keyOf(item)) && !snapshots.detailErrors.value[snapshots.keyOf(item)]) void snapshots.ensureDetails(item);
 }, {flush:'post'});
@@ -991,14 +998,14 @@ function refreshChartVisibility(event:FocusEvent) {
 onMounted(() => {
   window.addEventListener("resize", closeDetails, { passive: true });
   // 弹层是 fixed 定位，窗口滚动后会与锚点卡片脱离，滚动时直接关闭
-  window.addEventListener("scroll", closeDetails, { passive: true });
+  window.addEventListener("scroll", onDetailScroll, { passive: true });
   activateTopbarSearch();
   window.addEventListener("scroll",scheduleViewportScan,{passive:true});
   window.addEventListener("resize",scheduleViewportScan,{passive:true});
 });
 onBeforeUnmount(() => {
   window.removeEventListener("resize", closeDetails);
-  window.removeEventListener("scroll", closeDetails);
+  window.removeEventListener("scroll", onDetailScroll);
   clearFilterFeedback();
   viewportObserver?.disconnect();viewportNodes.clear();
   if(viewportFrame!==null)cancelAnimationFrame(viewportFrame);
@@ -1176,8 +1183,12 @@ onDeactivated(() => {
                     </header>
                     <template v-if="detailMode === 'review'">
                     <p class="trend-review-target">当前指标：{{ item.name }}</p>
-                    <p v-if="snapshots.detailPending.value.has(snapshots.keyOf(item))" class="mini-loading" role="status">正在读取未纳入记录…</p>
-                    <p v-if="snapshots.detailErrors.value[snapshots.keyOf(item)]" class="inline-panel-error">{{ snapshots.detailErrors.value[snapshots.keyOf(item)] }}<button type="button" @click="snapshots.ensureDetails(item)">重试</button></p>
+                    <p v-if="reviewRefreshing" class="mini-loading" role="status">
+                      {{ loadError || (snapshots.status.value === 'retrying' ? '趋势更新暂未完成，正在重试…' : '正在更新未纳入记录…') }}
+                      <button v-if="loadError" type="button" @click="snapshots.refreshAfterReview">重试</button>
+                    </p>
+                    <p v-else-if="snapshots.detailPending.value.has(snapshots.keyOf(item))" class="mini-loading" role="status">正在读取未纳入记录…</p>
+                    <p v-if="!reviewRefreshing && snapshots.detailErrors.value[snapshots.keyOf(item)]" class="inline-panel-error">{{ snapshots.detailErrors.value[snapshots.keyOf(item)] }}<button type="button" @click="snapshots.ensureDetails(item)">重试</button></p>
                     </template>
                     <template v-if="detailMode === 'details'">
                     <div>
@@ -1217,7 +1228,7 @@ onDeactivated(() => {
                       <p>{{ item.sourceNames.length ? item.sourceNames.join("、") : "暂无" }}</p>
                     </div>
                     </template>
-                    <div v-if="detailMode === 'review' && item.excludedPoints.length" class="trend-review-list">
+                    <div v-if="detailMode === 'review' && !reviewRefreshing && item.excludedPoints.length" class="trend-review-list">
                       <article v-for="point in item.excludedPoints" :key="point.observationId" class="trend-excluded-point">
                         <div>
                           <strong>{{ point.itemName }} · {{ excludedPointText(point) }}</strong>
@@ -1228,7 +1239,7 @@ onDeactivated(() => {
                         <button type="button" @click="reviewExcludedPoint(point)">查看指标</button>
                       </article>
                     </div>
-                    <p v-if="detailMode === 'review' && item.detailLoaded && !item.excludedPoints.length" role="status">当前没有未纳入记录</p>
+                    <p v-if="detailMode === 'review' && !reviewRefreshing && item.detailLoaded && !item.excludedPoints.length" role="status">当前没有未纳入记录</p>
                   </section>
                 </Teleport>
               </div>
@@ -1303,7 +1314,7 @@ onDeactivated(() => {
         </section>
       </div>
     </template>
-    <ReportDetail v-if="excludedReviewTarget" :report-id="excludedReviewTarget.reportId" :review-observation-id="excludedReviewTarget.observationId" :expected-member-id="app.selectedMemberId.value || undefined" variant="floating" @close="excludedReviewTarget = null" @updated="reloadTrends" />
+    <ReportDetail v-if="excludedReviewTarget" trend-review :report-id="excludedReviewTarget.reportId" :review-observation-id="excludedReviewTarget.observationId" :expected-member-id="app.selectedMemberId.value || undefined" variant="floating" @close="excludedReviewTarget = null" @updated="snapshots.refreshAfterReview" />
     <ReportDetailModal :open="Boolean(previewReportId)" :report-id="previewReportId" @close="previewReportId = null" @updated="reloadTrends" />
     <ImageViewer
       v-if="sourcePreview"

@@ -114,6 +114,54 @@ describe('snapshot controller',()=>{
   await vi.advanceTimersByTimeAsync(1501);await flushPromises();
   expect(model.version.value).toBe(1);expect(model.opened.value.has('laboratory')).toBe(true);
  });
+ it.each([true,false])('keeps one excluded read across same-version page restoration (detail first: %s)',async detailFirst=>{
+  const overview=snapshotOverview([first]);overview.firstSection!.nextCursor='next';
+  const extra={...first,indicatorKey:'extra'};
+  const page=deferred<any>(),detail=deferred<any>();
+  let restoring=false;
+  request.mockImplementation(async(path:string)=>path.endsWith('/details')?detail.promise:
+    path.startsWith('trends/snapshot/series?')?restoring?page.promise:snapshotPage([extra]):overview);
+  await load();await model.loadSection('laboratory',true);restoring=true;
+  const refresh=model.load('member',true);await flushPromises();
+  const read=model.ensureDetails(model.series.value[0]);
+  const finish=()=>detail.resolve({version:1,items:[{key:snapshotKey(first),data:{excludedPoints:[]}}]});
+  if(detailFirst){finish();await read;}
+  page.resolve(snapshotPage([extra]));await refresh;
+  if(!detailFirst){expect(model.detailPending.value.has(snapshotKey(first))).toBe(true);finish();await read;}
+  expect(model.series.value[0].detailLoaded).toBe(true);
+  expect(calls('trends/snapshot/details')).toHaveLength(1);
+ });
+ it('discards an old excluded response when a new snapshot replaces it',async()=>{
+  await load();
+  const detail=deferred<any>(),overview=snapshotOverview([first]);overview.version=2;
+  request.mockImplementation(async(path:string)=>path.endsWith('/details')?detail.promise:overview);
+  const refresh=model.load('member',true);
+  const read=model.ensureDetails(model.series.value[0]);await refresh;
+  detail.resolve({version:1,items:[{key:snapshotKey(first),data:{excludedPoints:[]}}]});await read;
+  expect(model.version.value).toBe(2);expect(model.detailPending.value.size).toBe(0);
+  expect(model.series.value[0].detailLoaded).toBeFalsy();
+ });
+ it('restores independent groups concurrently and batches previously loaded pages',async()=>{
+  const rows=Array.from({length:24},(_,i)=>({...second,indicatorKey:'row'+i}));
+  const overview=snapshotOverview([first,...rows,third]);
+  const gate=deferred<void>();let restoring=false;
+  request.mockImplementation(async(path:string)=>{
+   if(!path.startsWith('trends/snapshot/series?'))return overview;
+   if(restoring)await gate.promise;
+   if(path.includes('section=other'))return snapshotPage([third]);
+   if(restoring)return snapshotPage(rows);
+   return path.includes('cursor=next')?snapshotPage(rows.slice(12)):{...snapshotPage(rows.slice(0,12)),nextCursor:'next'};
+  });
+  await load();await model.toggleSection('functional');await model.loadSection('functional',true);
+  await model.toggleSection('other');request.mockClear();restoring=true;
+  const refresh=model.load('member',true);await flushPromises();
+  const paths=calls('trends/snapshot/series?').map(([path])=>path);
+  expect(paths).toHaveLength(2);
+  expect(paths.find(path=>path.includes('section=functional'))).toContain('limit=24');
+  gate.resolve();await refresh;
+  expect(model.sectionItems('functional')).toHaveLength(24);
+  expect(model.sectionItems('other')).toHaveLength(1);
+ });
  it('restores open sections and loaded extent on refresh, but stops if a subsequent page fails',async()=>{
   const overview=snapshotOverview([first]);overview.firstSection!.nextCursor='next';
   let failed=false;const extra={...first,indicatorKey:'extra'};

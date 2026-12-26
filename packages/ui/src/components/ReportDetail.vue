@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { reviewLabels, unitSourceLabels } from "../../../shared/observation-review";
 import ReportCandidateReview, {type ReviewCandidate} from "./ReportCandidateReview.vue";
 import ReportIndicatorViewDialog from "./ReportIndicatorViewDialog.vue";
 const indicatorViewCreating=ref(false);
@@ -86,6 +87,7 @@ const props = defineProps<{
   originalsOnly?: boolean;
   returnTo?: string;
   reviewObservationId?: string;
+  trendReview?: boolean;
   summary?: ReportSummary | null;
   initialDetail?: ReportDetail | null;
   variant: "panel" | "floating";
@@ -962,7 +964,9 @@ function observationSourceLabel(item: ReportDetail["observations"][number]) {
   const page = detail.value?.pages.find((page) => page.id === item.evidence?.pageId);
   const time = item.examinationId ? item.examinationTime : detail.value?.reportIssuedAt;
   const date = time?.match(/^\d{4}-\d{2}-\d{2}/)?.[0] || (item.examinationId ? "时间待确认" : "日期未注明");
-  return `${page ? `P${page.pageNumber}` : "P?"}·${date}`;
+  const review=item.agentReview;
+  const proof=review ? [reviewLabels[review.disposition],review.unitSource?unitSourceLabels[review.unitSource]:''].filter(Boolean).join(' · ') : '';
+  return [page ? 'P'+page.pageNumber : 'P?',date,proof].filter(Boolean).join('·');
 }
 async function selectObservation(item: ReportDetail["observations"][number]) {
   if(observationEditorOpen.value&&!await observationLeave.confirmLeave())return;
@@ -1127,10 +1131,22 @@ async function saveObservation() {
     const path = editingObservationId.value
       ? `reports/${encodeURIComponent(props.reportId)}/observations/${encodeURIComponent(editingObservationId.value)}`
       : `reports/${encodeURIComponent(props.reportId)}/observations`;
-    if (!await updateDetail(path, {
+    const options = {
       method: editingObservationId.value ? "PUT" : "POST",
       body: JSON.stringify({ ...observationForm.value, ...(!showBoneSiteFields.value && !showCardiacFields.value ? {measurementSite:undefined,measurementLaterality:undefined} : {}), method:observationForm.value.canonicalKey.startsWith('dxa_')?observationForm.value.method || 'DXA':showCardiacFields.value?observationForm.value.method || null:observationForm.value.method || undefined, sourcePageId: editingObservationId.value && !observationSourceTouched.value ? undefined : observationForm.value.sourcePageId, sourceRegion: editingObservationId.value && !observationSourceTouched.value ? undefined : observationForm.value.sourceRegion, expectedSourceVersion: observationEditVersion.value })
-    })) return;
+    };
+    if (props.trendReview && props.reviewObservationId && editingObservationId.value === props.reviewObservationId) {
+      const context = reportContextSeq;
+      await request(path + '?response=ack', options);
+      if (!detailActive || context !== reportContextSeq) return;
+      observationEditorOpen.value = false;
+      observationLeave.reset();
+      toast.show("指标校对已保存，正在更新趋势");
+      emit("updated");
+      emit("close");
+      return;
+    }
+    if (!await updateDetail(path, options)) return;
     observationEditorOpen.value = false;observationLeave.reset();
     emit("updated");
     const saved = editingObservationId.value
@@ -2523,6 +2539,7 @@ onActivated(() => {
   <RecordLoading v-else-if="!source" class="report-detail-loading" label="正在读取档案详情" />
   <div v-else class="preview-stack" :class="{ 'preview-stack--floating': variant === 'floating' }">
     <p v-if="originalsOnly && detailError" class="inline-panel-error" role="alert">{{detailError}}</p>
+    <p v-if="detail?.ingestionSource==='mcp_structured'" class="preview-hint">MCP 结构化导入{{detail.pages.length ? "" : "，未附原件"}}。外部提取结果请按需核对。</p>
     <template v-if="!originalsOnly">
     <HealthRecordTrashAction v-if="!hideTrashAction" class="report-detail-toolbar" :delegate="canManageReport" :disabled="trashingReport" @request="askTrash">
       <div class="preview-heading">
@@ -2924,7 +2941,7 @@ onActivated(() => {
               <div class="observation-title"><strong>{{ item.itemName }}</strong><IndicatorHint v-if="observationAttentionHint(item)" :text="observationAttentionHint(item)" label="查看指标待核对提示" /><span class="observation-source-label">{{ observationSourceLabel(item) }}</span></div>
               <p>{{ observationValueLine(item) }}<IndicatorHint v-if="observationComputedFlagHint(item)" :text="observationComputedFlagHint(item)" :label="`${item.itemName}的异常标记说明`"><template #trigger="{ toggle, open, panelId }"><button type="button" class="observation-flag" :class="observationFlagClass(item)" :title="item.abnormalReason || undefined" :aria-expanded="open" :aria-controls="open ? panelId : undefined" @click="toggle">{{ observationFlagLabel(item) }}</button></template></IndicatorHint><em v-else-if="observationFlagVisible(item)" :class="observationFlagClass(item)" :title="item.abnormalReason || undefined">{{ observationFlagLabel(item) }}</em></p>
                 <ReferenceRuleSummary v-if="item.referenceRules && hasReferenceGroups(item.referenceRules.rules)" :rules="item.referenceRules.rules" :selection="item.referenceRules.selection" compact />
-                <div v-if="observationSectionLabel(item) || (!(item.referenceRules && hasReferenceGroups(item.referenceRules.rules)) && observationReferenceLine(item))" class="observation-meta"><span v-if="observationSectionLabel(item)">{{ observationSectionLabel(item) }}</span><span v-if="!(item.referenceRules && hasReferenceGroups(item.referenceRules.rules)) && observationReferenceLine(item)">{{ observationReferenceLine(item) }}</span></div>
+                <div v-if="item.agentReview || observationSectionLabel(item) || (!(item.referenceRules && hasReferenceGroups(item.referenceRules.rules)) && observationReferenceLine(item))" class="observation-meta"><span v-if="observationSectionLabel(item)">{{ observationSectionLabel(item) }}</span><em v-if="item.agentReview" class="observation-manual-chip" :title="item.agentReview.reason">Agent 校对已确认</em><span v-if="!(item.referenceRules && hasReferenceGroups(item.referenceRules.rules)) && observationReferenceLine(item)">{{ observationReferenceLine(item) }}</span></div>
             </article>
           </div>
           <div class="observation-panel-footer">
@@ -3252,7 +3269,7 @@ onActivated(() => {
                 <button v-if="canManageReport" class="observation-edit-button observation-delete-button" type="button" title="删除指标" aria-label="删除指标" :disabled="orderEditing || reviewSelectionMode" @click.stop="removeObservation(item)"><Trash2 :size="15" /></button>
                 <ObservationReferenceRules ref="referencePanels" v-if="item.referenceRules && observationHasReferencePanel(item)" :report-id="reportId" :observation-id="item.id" :source-version="detail.sourceVersion" :assessment="item.referenceRules" :reference-text="item.referenceText" :unit="item.unit" :reported-flag="item.reportedAbnormalFlag" :can-manage="canManageReport" :busy="reviewSelectionMode || orderEditing || hasRunningJobs" @updated="referenceRulesUpdated" />
               <div v-if="observationViewMode === 'source'" class="observation-source-order-status"><span>{{ item.displayTier === 'primary' ? '可用于趋势' : observationDetailGroup(item) === 'review' ? '待核对' : observationDetailGroup(item) === 'qualitative' ? '定性结果' : '其他检查记录' }}</span><span v-if="section.unpositionedIds.has(item.id)"> · 位置待确认</span></div>
-                <div v-if="observationSectionLabel(item) || item.manualReviewed || (!observationHasReferencePanel(item) && observationReferenceLine(item))" class="observation-meta"><span v-if="observationSectionLabel(item) || item.manualReviewed"><template v-if="observationSectionLabel(item)">{{ observationSectionLabel(item) }}</template><em v-if="item.manualReviewed" class="observation-manual-chip">人工校对</em></span><span v-if="!observationHasReferencePanel(item) && observationReferenceLine(item)">{{ observationReferenceLine(item) }}</span></div>
+                <div v-if="observationSectionLabel(item) || item.manualReviewed || (!observationHasReferencePanel(item) && observationReferenceLine(item))" class="observation-meta"><span v-if="observationSectionLabel(item) || item.manualReviewed"><template v-if="observationSectionLabel(item)">{{ observationSectionLabel(item) }}</template><em v-if="item.agentReview" class="observation-manual-chip" :title="item.agentReview.reason">Agent 校对已确认</em><em v-else-if="item.manualReviewed" class="observation-manual-chip">人工校对</em></span><span v-if="!observationHasReferencePanel(item) && observationReferenceLine(item)">{{ observationReferenceLine(item) }}</span></div>
               </article>
             </div>
           </section>

@@ -163,6 +163,9 @@ export function executeMemberMerge(user:RequestUser,token:unknown) {
   db.prepare(`UPDATE account_preferences SET default_member_id=CASE WHEN EXISTS(SELECT 1 FROM member_permissions p WHERE p.member_id=? AND p.user_id=account_preferences.user_id) THEN ? ELSE NULL END WHERE default_member_id IN (?,?)`).run(target,target,source,target);
   for(const f of fields) db.prepare(`UPDATE health_members SET ${f}=? WHERE id=?`).run((input.choices[f]==='source'?a:b)[f],target);
   db.prepare('UPDATE health_members SET blood_type_source_report_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?').run(target);
+  // Temporary MCP uploads keep their original owner. Never widen a connection to the merged target.
+  if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='agent_transfers' AND type='table'").get()) db.prepare('UPDATE agent_transfers SET expires_at=0 WHERE subject_member_id=?').run(source);
+  if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='agent_grants' AND type='table'").get()) db.prepare('UPDATE agent_grants SET revoked_at=? WHERE EXISTS(SELECT 1 FROM json_each(member_ids_json) WHERE value=?)').run(Date.now(),source);
   db.prepare('UPDATE health_members SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?').run(source);
   for(const mid of [source,target]) db.prepare('INSERT INTO member_permission_versions(member_id,version) VALUES(?,1) ON CONFLICT(member_id) DO UPDATE SET version=version+1').run(mid);
   // Cache/ownership changes invalidate pending UI edits while preserving report IDs and files.

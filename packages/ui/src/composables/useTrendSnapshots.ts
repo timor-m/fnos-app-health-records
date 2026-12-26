@@ -19,6 +19,8 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
   const manuallyClosed = new Set<string>();
   const version = ref<number|null>(null);
   const status = ref<TrendSnapshotStatus>('building');
+  const reviewRefreshing = ref(false);
+  let fastPollUntil = 0;
   const total = ref(0), pointCount = ref(0), pinnedCount = ref(0), pinnedAbnormalCount = ref(0);
   const loading = ref(true), filtering = ref(false), error = ref('');
   const visibleCharts = ref(new Set<string>());
@@ -33,6 +35,8 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
     for(const key of keys){const waiter=chartWaiters.get(key);if(waiter?.generation===sequence){waiter.resolve();chartWaiters.delete(key);forcedCharts.delete(key);}}
   }
   const controllers = new Set<AbortController>();
+  const detailControllers = new Set<AbortController>();
+  let detailGeneration = 0;
   const detailRequests = new Map<string,Promise<void>>();
   let generation = 0, active = true, disposed = false;
   let appliedMember: string|null = null, appliedQuery = '';
@@ -74,8 +78,8 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
       signal.addEventListener('abort',abort,{once:true});sectionWaiters.add(start);start();
     });
   }
-  async function fetchData<T>(path:string, init:RequestInit={}) {
-    const controller = new AbortController(); controllers.add(controller);
+  async function fetchData<T>(path:string, init:RequestInit={}, pool=controllers) {
+    const controller = new AbortController(); pool.add(controller);
     const timeout=setTimeout(()=>controller.abort(),30000);
     controller.signal.addEventListener('abort',()=>clearTimeout(timeout),{once:true});
     let release=()=>{};
@@ -83,19 +87,24 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
       if(path.startsWith('trends/snapshot/series?'))release=await reserveSection(controller.signal);
       if(controller.signal.aborted)throw new DOMException('Aborted','AbortError');
       return await request<T>(path,{...init,signal:controller.signal});
-    } finally { release();clearTimeout(timeout);controllers.delete(controller); }
+    } finally { release();clearTimeout(timeout);pool.delete(controller); }
   }
-  function cancel() {
+  function cancel(keepDetails=false) {
+    if(!keepDetails){
+      detailGeneration++;
+      for(const controller of detailControllers)controller.abort();
+      detailControllers.clear();detailRequests.clear();detailPending.value=new Set();
+    }
     generation++;
     for (const controller of controllers) controller.abort();
-    controllers.clear();queuedCharts.clear();detailRequests.clear();forcedCharts.clear();
+    controllers.clear();queuedCharts.clear();forcedCharts.clear();
     for(const waiter of chartWaiters.values())waiter.resolve();chartWaiters.clear();
-    chartPending.value = new Set();detailPending.value = new Set();chartRun=null;
+    chartPending.value = new Set();chartRun=null;
     if (chartTimer) clearTimeout(chartTimer);chartTimer=null;
     if (poll) clearTimeout(poll);poll=null;
   }
   function reset() {
-    cancel();series.value=[];groups.value=[];sections.value=[];pages.value={};opened.value=new Set();manuallyClosed.clear();
+    reviewRefreshing.value=false;cancel();series.value=[];groups.value=[];sections.value=[];pages.value={};opened.value=new Set();manuallyClosed.clear();
     version.value=null;appliedMember=null;appliedQuery='';appliedReportType=undefined;total.value=0;pointCount.value=0;pinnedCount.value=0;pinnedAbnormalCount.value=0;
     visibleCharts.value=new Set();chartErrors.value={};detailErrors.value={};error.value='';loading.value=true;
   }
@@ -121,10 +130,19 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
     pages.value[key]={keys:[...new Set([...(append?previous.keys:[]),...page.items.map(keyOf)])],
       cursor:page.nextCursor,started:true,loading:false,error:''};
   }
+  function refreshAfterReview() {
+    const id=member();
+    if(!id || !active || disposed)return;
+    cancel();
+    reviewRefreshing.value=true;
+    fastPollUntil=Date.now()+5000;
+    if(filters().viewId)void load(id,true).catch(()=>{});
+    else void checkStatus();
+  }
   function schedulePoll() {
     if (poll) clearTimeout(poll);
     if (!active || disposed || !member()) return;
-    poll=setTimeout(()=>{poll=null;void checkStatus();},status.value==='ready'?15000:1500);
+    poll=setTimeout(()=>{poll=null;void checkStatus();},reviewRefreshing.value && Date.now()<fastPollUntil ? 200 : status.value==='ready'?15000:1500);
   }
   async function checkStatus() {
     const target=context();if (!target.memberId || !active) return;
@@ -133,7 +151,7 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
       const next=await fetchData<{version:number|null;status:TrendSnapshotStatus}>(`trends/snapshot/status?memberId=${encodeURIComponent(target.memberId)}`);
       if (!current(target)) return;
       status.value=next.status;
-      if (next.version!==version.value) { await load(target.memberId,true);return; }
+      if (next.version!==version.value || reviewRefreshing.value && next.status==='ready') { await load(target.memberId,true);return; }
     }catch(cause) {
       if(current(target) && clearDenied(cause))return;
       // Transient transport failures keep content and retry on the next status check.
@@ -178,7 +196,7 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
         series.value=items;sections.value=[...sectionMap.values()].sort((a,b)=>a.sortOrder-b.sortOrder);
         pages.value=Object.fromEntries(sections.value.map(section=>[section.key,{...emptyPage(),started:true,keys:items.filter(item=>item.groupKey===section.key).map(keyOf)}]));
         opened.value=new Set(sections.value.map(section=>section.key));groups.value=scoped.groups;
-        version.value=1;status.value='ready';total.value=new Set(items.map(item=>trendCardKey(item.indicatorKey,item.unit))).size;pointCount.value=items.reduce((sum,item)=>sum+item.points.length,0);
+        reviewRefreshing.value=false;version.value=1;status.value='ready';total.value=new Set(items.map(item=>trendCardKey(item.indicatorKey,item.unit))).size;pointCount.value=items.reduce((sum,item)=>sum+item.points.length,0);
         pinnedCount.value=0;pinnedAbnormalCount.value=0;chartErrors.value={};detailErrors.value={};
         appliedMember=memberId;appliedQuery=signature;appliedReportType=reportType;
         schedulePoll();return;
@@ -207,11 +225,11 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
       }
       // Prepare restored pages without shrinking the rendered list while requests
       // are pending. Otherwise the browser clamps the retained scroll position.
-      if(response.version)for(const [key,count] of previousPages){
-        if(!nextOpen.has(key))continue;
+      const restoreSection=async ([key,count]:[string,number])=>{
+        if(!nextOpen.has(key))return;
         while(!preparedPages[key]?.started || preparedPages[key].cursor && preparedPages[key].keys.length<count){
           const page=preparedPages[key] || emptyPage(),append=page.started;
-          const extras:Record<string,string>={version:String(response.version),pin:key==='pinned'?'only':'exclude',limit:'12'};
+          const extras:Record<string,string>={version:String(response.version),pin:key==='pinned'?'only':'exclude',limit:String(Math.min(48,Math.max(12,count-page.keys.length)))};
           if(key!=='pinned')extras.section=key;
           if(append && page.cursor)extras.cursor=page.cursor;
           try{
@@ -227,11 +245,31 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
             break;
           }
         }
+      };
+      // Independent groups may progress together. Cursors within each group stay ordered.
+      if(response.version && previousPages.size){
+        const remaining=previousPages.entries();
+        const worker=async()=>{
+          for(const entry of remaining){
+            if(generation!==sequence || !active || member()!==memberId)return;
+            await restoreSection(entry);
+          }
+        };
+        await Promise.all([worker(),worker()]);
       }
       if(generation!==sequence || !active || member()!==memberId)return;
-      // Discard chart requests made against the previous version during refresh.
-      cancel();sequence=generation;
+      // A review opened during restoration belongs to the displayed snapshot.
+      // Keep its pending request or completed result only across an identical refresh.
+      const keepDetails=retain && sameQuery;
+      if(keepDetails)for(const item of series.value){
+        const key=keyOf(item),prepared=preparedItems.get(key);
+        if(prepared && item.detailLoaded){
+          preparedItems.set(key,{...prepared,excludedPoints:item.excludedPoints,detailLoaded:true});
+        }
+      }
+      cancel(keepDetails);sequence=generation;
       version.value=response.version;status.value=response.status;
+      if(response.status==='ready')reviewRefreshing.value=false;
       total.value=response.total;pointCount.value=response.pointCount;pinnedCount.value=response.pinnedCount;pinnedAbnormalCount.value=(response.pinned?.sections || []).reduce((sum,section)=>sum+section.abnormalCount,0);
       groups.value=response.groups;sections.value=response.sections;
       series.value=response.version?[...preparedItems.values()]:[];
@@ -348,24 +386,26 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
   function ensureDetails(item:TrendSnapshotItem) {
     const key=keyOf(item),target=context();
     if(itemFor(key)?.detailLoaded || !target.memberId || !target.version)return Promise.resolve();
+    const epoch=detailGeneration;
+    const isCurrent=()=>epoch===detailGeneration && active && !disposed && member()===target.memberId && version.value===target.version;
     const pending=detailRequests.get(key);if(pending)return pending;
     detailPending.value=new Set([...detailPending.value,key]);delete detailErrors.value[key];
     const promise=(async()=>{
       try{
         const response=await fetchData<{version:number;items:Array<{key:string;data:{excludedPoints:TrendExcludedPoint[]}}>}>('trends/snapshot/details',{
           method:'POST',body:JSON.stringify({memberId:target.memberId,version:target.version,keys:[key]})
-        });
-        if(!current(target))return;
+        },detailControllers);
+        if(!isCurrent())return;
         const next=response.items.find(item=>item.key===key);
-        if(response.version!==target.version || !next){await stale(target);return;}
+        if(response.version!==target.version || !next){await stale(context());return;}
         series.value=series.value.map(item=>keyOf(item)===key?{...item,excludedPoints:next.data.excludedPoints,detailLoaded:true}:item);
       }catch(cause){
-        if(!current(target))return;
+        if(!isCurrent())return;
         if(clearDenied(cause))return;
         detailErrors.value[key]=cause instanceof Error?cause.message:'整理详情加载失败';
-        if(cause instanceof ApiRequestError && cause.status===409)await stale(target);
+        if(cause instanceof ApiRequestError && cause.status===409)await stale(context());
       }finally{
-        if(current(target)){detailRequests.delete(key);const next=new Set(detailPending.value);next.delete(key);detailPending.value=next;}
+        if(isCurrent()){detailRequests.delete(key);const next=new Set(detailPending.value);next.delete(key);detailPending.value=next;}
       }
     })();detailRequests.set(key,promise);return promise;
   }
@@ -381,7 +421,7 @@ export function useTrendSnapshots(member: () => string|null, filters: () => Filt
     ...(pinnedCount.value?[{key:'pinned',name:'我的关注',sortOrder:0,count:pinnedCount.value,pointCount:0,abnormalCount:pinnedAbnormalCount.value,subgroups:[]}]:[]),
     ...sections.value
   ]);
-  return {series,groups,sections:orderedSections,pages,opened,version,status,total,pointCount,pinnedCount,loading,filtering,error,
+  return {refreshAfterReview,reviewRefreshing,series,groups,sections:orderedSections,pages,opened,version,status,total,pointCount,pinnedCount,loading,filtering,error,
     visibleCharts,chartErrors,detailErrors,chartPending,detailPending,keyOf,itemFor,reset,cancel,load,loadSection,toggleSection,prefetchNext,
     setChartVisible,ensureChart,ensureDetails,
     sectionItems:(key:string)=>(pages.value[key]?.keys || []).map(itemFor).filter((item):item is TrendSnapshotItem=>Boolean(item)),

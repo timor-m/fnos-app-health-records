@@ -10,3 +10,11 @@ test('exact single Han name regions support glued ordinals without borrowing sub
     assert.deepEqual(measurementEvidenceRegions(quote,[name]),[],quote);
   }
 });
+
+test('evidence name matching retains Unicode boundaries, spacing, and later valid matches',()=>{
+  for(const quote of ['𠀀ALT 2','ALT𠀀 2','θALT 2','ALTβ 2','٣ALT 2']){
+    assert.deepEqual(measurementEvidenceRegions(quote,['ALT']),[]);
+  }
+  assert.deepEqual(measurementEvidenceRegions('XALT ALTA A L T 2',['alt']),['2']);
+  assert.deepEqual(measurementEvidenceRegions('A+B 2',['a+b']),['2']);
+});

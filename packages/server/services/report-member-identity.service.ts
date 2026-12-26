@@ -260,6 +260,7 @@ function approxBirthDateFromAge(
 export function assessReportMemberIdentity(
   user: RequestUser,
   reportId: string,
+  options: { strictReview?: boolean } = {},
 ): MemberIdentityAssessment | null {
   const db = getDatabase();
   const report = db
@@ -267,7 +268,7 @@ export function assessReportMemberIdentity(
       `
     SELECT r.member_id AS memberId, m.display_name AS memberDisplayName,
       m.sex AS memberSex, m.birth_date AS memberBirthDate,
-      substr(COALESCE(r.sampled_at, r.examined_at, r.report_issued_at, r.created_at), 1, 10) AS referenceDate
+      substr(COALESCE(r.sampled_at, r.examined_at, r.report_issued_at, r.reviewed_at, r.received_at, r.ordered_at, ''), 1, 10) AS referenceDate
     FROM reports r
     JOIN health_members m ON m.id = r.member_id
     WHERE r.id = ? AND r.status <> 'trashed' AND m.deleted_at IS NULL
@@ -288,11 +289,11 @@ export function assessReportMemberIdentity(
       "SELECT 1 AS found FROM report_field_overrides WHERE report_id = ? AND field_key = ?",
     )
     .get(reportId, identityDismissedFieldKey);
-  if (dismissed) return null;
+  if (dismissed && !options.strictReview) return null;
   const patient = patientIdentityForReport(reportId);
   if (!patient.name && !patient.sex && !patient.birthDate && !patient.age) return null;
   /* 患者姓名与当前成员档案名一致时视为同一人，出生日期/性别差异不再提醒 */
-  if (patient.name && sameIdentityName(report.memberDisplayName, patient.name))
+  if (!options.strictReview && patient.name && sameIdentityName(report.memberDisplayName, patient.name))
     return null;
   const mismatchedFields: MemberIdentityAssessment["mismatchedFields"] = [];
   if (
@@ -331,12 +332,12 @@ export function assessReportMemberIdentity(
   }
   // Keep specific demographic conflicts first. A different display name may
   // be a nickname or relationship label, so it only requests confirmation.
-  if (!mismatchedFields.length && patient.name && !sameIdentityName(report.memberDisplayName, patient.name)) {
+  if ((options.strictReview || !mismatchedFields.length) && patient.name && !sameIdentityName(report.memberDisplayName, patient.name)) {
     mismatchedFields.push("name");
   }
   const verificationIncomplete = !patient.name && !mismatchedFields.length && !Boolean(
     (patient.sex && report.memberSex && report.memberSex !== "unknown") ||
-    ((patient.birthDate || patient.age) && report.memberBirthDate),
+    ((patient.birthDate || (patient.age && report.referenceDate)) && report.memberBirthDate),
   );
   if (!mismatchedFields.length && !verificationIncomplete) return null;
   /*

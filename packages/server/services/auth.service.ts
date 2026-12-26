@@ -1,3 +1,4 @@
+import { cancelAgentGrantTransfers } from './agent-transfer-state';
 import { assertAccountCanLoseAccess } from "./member.service";
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { createError, getRequestIP, setCookie, deleteCookie, type H3Event } from "h3";
@@ -53,6 +54,11 @@ export function localAuthSetupRequired() {
     SELECT COUNT(*) AS count FROM local_accounts WHERE disabled_at IS NULL
   `).get() as { count: number };
   return Number(row.count) === 0;
+}
+
+function revokeExternalGrants(userId:string){
+ const db=getDatabase();
+ if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_grants'").get()){const grants=db.prepare('SELECT id FROM agent_grants WHERE user_id=? AND revoked_at IS NULL').all(userId);db.prepare('UPDATE agent_grants SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').run(Date.now(),userId);for(const grant of grants)cancelAgentGrantTransfers(String(grant.id));}
 }
 
 export function bootstrapLocalAdministrator() {
@@ -265,6 +271,7 @@ export function changeLocalPassword(event: H3Event, user: RequestUser, body: Rec
       UPDATE auth_sessions SET revoked_at = CURRENT_TIMESTAMP
       WHERE user_id = ? AND revoked_at IS NULL
     `).run(user.id);
+    revokeExternalGrants(user.id);
     db.prepare("DELETE FROM login_attempts WHERE username = ?").run(account.username);
     db.prepare(`
       INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, detail_json)
@@ -368,6 +375,7 @@ export function resetLocalAccountPassword(actor: RequestUser, body: Record<strin
         updated_at = CURRENT_TIMESTAMP WHERE id = ?
     `).run(next.hash, next.salt, account.id);
     db.prepare("UPDATE auth_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND revoked_at IS NULL").run(account.userId);
+    revokeExternalGrants(account.userId);
     db.prepare("DELETE FROM login_attempts WHERE username = ?").run(account.username);
     db.prepare(`
       INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, detail_json)
@@ -486,6 +494,7 @@ export function setLocalAccountDisabled(actor: RequestUser, body: Record<string,
       assertAccountCanLoseAccess(userId);
       db.prepare("UPDATE local_accounts SET disabled_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(account.id);
       db.prepare("UPDATE auth_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND revoked_at IS NULL").run(userId);
+      revokeExternalGrants(userId);
       db.prepare("DELETE FROM login_attempts WHERE username = ?").run(account.username);
     } else {
       db.prepare("UPDATE local_accounts SET disabled_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(account.id);
@@ -539,6 +548,7 @@ export function deleteLocalAccount(actor: RequestUser, body: Record<string, unkn
     db.prepare("DELETE FROM local_accounts WHERE user_id = ?").run(userId);
     db.prepare("DELETE FROM user_identities WHERE user_id = ? AND provider = 'local'").run(userId);
     db.prepare("DELETE FROM auth_sessions WHERE user_id = ?").run(userId);
+    revokeExternalGrants(userId);
     db.prepare("DELETE FROM login_attempts WHERE username = ?").run(account.username);
     db.prepare("DELETE FROM member_permissions WHERE user_id = ?").run(userId);
     db.prepare(`

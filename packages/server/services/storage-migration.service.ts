@@ -338,6 +338,10 @@ async function execute(state: StorageMigration) {
     writeStorageMigration(state);
   } finally {
     if (!storageMigrationPaused() && !getAppConfig().storageError && process.env.DISABLE_JOB_RUNNER !== 'true') startMaintenanceRunner();
+    if(!storageMigrationPaused()&&!getAppConfig().storageError){
+      const settings=getDatabase().prepare("SELECT value_json FROM app_settings WHERE setting_key='agent.settings'").get();
+      if(settings&&JSON.parse(String(settings.value_json)).enabled)await import('./agent-listener.service').then(module=>module.syncAgentListener()).catch(()=>{});
+    }
   }
 }
 

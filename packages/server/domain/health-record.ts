@@ -87,6 +87,7 @@ export type Observation = {
   displayTier: "primary" | "secondary" | "governance_only";
   displayCategory: "standardized" | "medical_candidate" | "technical_measurement" | "qualitative_finding" | "governance_noise";
   displayReason: string | null;
+  agentReview?: import('../../shared/observation-review').AgentReview;
   manualReviewed?: boolean;
   requiresVisualReview?: boolean;
   manualCreated?: boolean;
@@ -469,6 +470,7 @@ export type ReportDuplicateDecisionRecord = {
 };
 
 export type ReportDetail = ReportSummary & {
+  ingestionSource?: "mcp_structured" | null;
   observationDisplayOrder?: {pages:Record<string,string[]>;revision:string|null};
   combinationUndo?: {id:string;sourceTitle:string;createdAt:string}|null;
   sourceVersion: number;

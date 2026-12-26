@@ -45,6 +45,18 @@ async function fixture(action: (db: ReturnType<typeof getDatabase>) => Promise<v
 const owner = {id: 'owner', displayName: 'Synthetic', provider: 'development' as const, authenticated: true, isGatewayAdmin: false};
 const state = (db: ReturnType<typeof getDatabase>) => db.prepare('SELECT * FROM trend_snapshot_members WHERE member_id=?').get('member')!;
 
+test('reopening a current database preserves provenance and published trend revisions', () => fixture(async db => {
+  db.exec("UPDATE observation_normalizations SET source_origin='item_name' WHERE observation_id='wbc'");
+  const job = claimTrendSnapshotJob(db)!;
+  assert.ok(publishTrendSnapshot(job, await computeTrendSnapshotInWorker(job), db));
+  const before = {...state(db)};
+  closeDatabaseForTests();
+  const reopened = getDatabase();
+  assert.equal(reopened.prepare("SELECT source_origin FROM observation_normalizations WHERE observation_id='wbc'").get()?.source_origin,'item_name');
+  assert.deepEqual({...state(reopened)}, before);
+  assert.equal(claimTrendSnapshotJob(reopened),null);
+}));
+
 test('snapshot structures are idempotent and invalidation rolls back with the business transaction', () => fixture(db => {
   assert.equal(needsTrendSnapshotDraft(db), false);
   const before = {...state(db)};

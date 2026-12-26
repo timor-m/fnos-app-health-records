@@ -1,0 +1,1937 @@
+{
+  "description": "API 到业务工具的映射；不代表逐工具真实外部服务验收。工具注册与业务服务回归分层验证。",
+  "routes": [
+    {
+      "route": "about.get",
+      "tools": [
+        "get_about"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "access-users.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "account/preferences.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "account/preferences.put",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "agent/[...path]",
+      "tools": [
+        "get_operation",
+        "list_operations"
+      ],
+      "kind": "management",
+      "note": "授权、监听配置、Token 签发和秘密字段仅在已登录应用管理；MCP 只提供本连接操作状态查询，不能修改自己的权限。"
+    },
+    {
+      "route": "ai/headers.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "凭据原文只在已登录应用内编辑；MCP 可读取配置状态并通过确认页更换请求头，不返回已有密钥。"
+    },
+    {
+      "route": "ai/models.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "ai/models.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "ai/settings.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "ai/settings.put",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "ai/test-enhanced.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "ai/test.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "audit/ai.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "audit/system/client.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅浏览器客户端异常上报，MCP 业务调用使用独立服务端审计，不伪造浏览器错误。"
+    },
+    {
+      "route": "audit/system/diagnostics.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "audit/system.delete",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "audit/system.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "audit/user.delete",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "audit/user.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "audit.get",
+      "tools": [
+        "list_record_audit"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "auth/accounts/displayname.put",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "auth/accounts/password.put",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "auth/accounts/status.put",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "auth/accounts/username.put",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "auth/accounts.delete",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "auth/accounts.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "auth/accounts.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "auth/login.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "登录和签发会话只在应用完成，MCP 使用独立可撤销授权。"
+    },
+    {
+      "route": "auth/logout.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "浏览器会话退出保留在应用；MCP 授权在应用撤销，当前 SDK 连接可关闭。"
+    },
+    {
+      "route": "auth/password.put",
+      "tools": [],
+      "kind": "application_only",
+      "note": "本人登录密码只在应用更改；账号管理工具支持管理员重置，敏感值仍在确认页填写。"
+    },
+    {
+      "route": "backups/[id]/check.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "backups/[id]/download.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "backups/[id]/download.head",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "backups/[id]/preflight.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "backups/[id]/restore.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "backups/[id].delete",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "backups/restore-upload.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "backups/schedule/run.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "backups/schedule.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "backups/schedule.put",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "backups/takeover-repair.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "backups/takeover-repair.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "backups/tasks/[id].get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "backups.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "backups.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "clinical-facts/[type]/[id].delete",
+      "tools": [
+        "delete_clinical_fact"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "clinical-facts/[type]/[id].put",
+      "tools": [
+        "update_clinical_fact"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "config.get",
+      "tools": [
+        "get_context"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "duplicates/compare.get",
+      "tools": [
+        "compare_duplicate_reports"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "duplicates/decisions/[pairKey].delete",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "duplicates/decisions/batch.delete",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "duplicates/decisions/batch.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "duplicates/decisions.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "duplicates/decisions.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "duplicates/metrics.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "duplicates/operations.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "duplicates/overview.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "duplicates/recovery.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "duplicates/recovery.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "duplicates.get",
+      "tools": [
+        "list_duplicate_reports"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "episodes/[id]/symptoms/[symptomId]/updates/[updateId].delete",
+      "tools": [
+        "retract_symptom_update"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "episodes/[id]/symptoms/[symptomId]/updates/[updateId].patch",
+      "tools": [
+        "correct_symptom_update"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "episodes/[id]/symptoms/[symptomId]/updates.post",
+      "tools": [
+        "create_symptom_update"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "episodes/[id]/symptoms/[symptomId].delete",
+      "tools": [
+        "retract_symptom"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "episodes/[id]/symptoms/[symptomId].patch",
+      "tools": [
+        "update_symptom"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "episodes/[id]/symptoms.post",
+      "tools": [
+        "create_process_symptom"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "export/member.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "feedback/[...path]",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "feedback-diagnostics.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "health-observations/[kind]/[id].get",
+      "tools": [
+        "correct_health_observation",
+        "get_health_observation"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-observations/[kind]/[id].patch",
+      "tools": [
+        "correct_health_observation",
+        "get_health_observation"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-processes/[id]/activity.get",
+      "tools": [
+        "get_process_activity"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-processes/[id]/care.get",
+      "tools": [
+        "get_process_care"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-processes/[id]/doctor-context.patch",
+      "tools": [
+        "update_doctor_context"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-processes/[id]/export.get",
+      "tools": [
+        "get_visit_materials"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-processes/[id]/followups.get",
+      "tools": [
+        "get_health_process",
+        "get_process_followups",
+        "list_reminders"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-processes/[id]/observations.get",
+      "tools": [
+        "list_process_observations"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-processes/[id]/organize.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "health-processes/[id]/quick-record.post",
+      "tools": [
+        "quick_record_process"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-processes/[id]/records/remove.post",
+      "tools": [
+        "remove_process_record"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-processes/[id]/records.post",
+      "tools": [
+        "add_process_records"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-processes/[id].delete",
+      "tools": [
+        "trash_health_process"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-processes/[id].get",
+      "tools": [
+        "get_health_process",
+        "get_process_followups"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-processes/[id].patch",
+      "tools": [
+        "update_health_process"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-processes.get",
+      "tools": [
+        "list_health_processes"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-record-index.get",
+      "tools": [
+        "get_record_index"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-records/associations.get",
+      "tools": [
+        "get_record_associations"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-records/associations.post",
+      "tools": [
+        "change_record_associations"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-records/documents/[id].get",
+      "tools": [
+        "get_document_bundle"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-records/organize.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "health-records/trash.get",
+      "tools": [
+        "list_trash"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health-records/trash.post",
+      "tools": [
+        "restore_health_process"
+      ],
+      "kind": "tools",
+      "note": "仅开放列出的基础操作。"
+    },
+    {
+      "route": "health-records.get",
+      "tools": [
+        "list_health_records"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "health.get",
+      "tools": [
+        "get_context"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "indicator-views/[id].get",
+      "tools": [
+        "get_indicator_view",
+        "get_indicator_view_trends",
+        "query_trend_series"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "indicator-views/history.post",
+      "tools": [
+        "indicator_view_history"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "indicator-views/index.get",
+      "tools": [
+        "list_indicator_views"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "indicator-views/index.post",
+      "tools": [
+        "save_indicator_view"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "indicator-views/link.post",
+      "tools": [
+        "link_indicator_view"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "jobs/[id]/candidates/[candidateId].put",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "jobs/[id]/candidates.get",
+      "tools": [
+        "list_report_candidates"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "jobs/[id]/events.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "jobs/[id]/retry.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "jobs.get",
+      "tools": [
+        "list_report_jobs"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "local-files/import.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "local-files/preview.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "local-files.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/ai-batch/preview.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/ai-batch.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/indicator-dictionary/check.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/indicator-dictionary/rollback.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/indicator-dictionary/update.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/indicator-dictionary.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/indicator-normalization/aliases/[id]/status.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/indicator-normalization/aliases.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/indicator-normalization/catalog.get",
+      "tools": [
+        "search_indicator_catalog"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "maintenance/indicator-normalization/history.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/indicator-normalization/issues/[fingerprint]/resolve.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/indicator-normalization/issues/[fingerprint]/undo.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/indicator-normalization/issues.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/indicator-normalization/metrics.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/indicator-normalization/preview.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/indicator-normalization.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/indicator-normalization.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/member-merges/[id].get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/member-merges/candidates.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/member-merges/index.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/member-merges/preview.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/member-merges/selection.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/morphology-tracking.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/pdf-previews.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "maintenance/repair-unreleased-schema.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "数据库尚不能启动时的恢复通道，MCP 无法先于数据库鉴权，保留原维护页及 CLI。"
+    },
+    {
+      "route": "measurements/[id].get",
+      "tools": [
+        "get_measurement"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "measurements/[id].patch",
+      "tools": [
+        "update_measurement"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "measurements/photo.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "measurements/recent-height.get",
+      "tools": [
+        "recent_measurement_height"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "measurements.post",
+      "tools": [
+        "create_measurement"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "medications/[id]/changes.post",
+      "tools": [
+        "change_medication"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "medications/documents.get",
+      "tools": [
+        "list_medication_documents"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "medications/intakes/[id].patch",
+      "tools": [
+        "update_medication_intake"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "medications/intakes.post",
+      "tools": [
+        "create_medication_intake"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "medications/report-history.get",
+      "tools": [
+        "list_historical_medications"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "medications.get",
+      "tools": [
+        "list_medications"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "medications.post",
+      "tools": [
+        "create_medication"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "members/[id]/permissions.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "members/[id]/permissions.put",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "members/[id]/preferences.put",
+      "tools": [
+        "set_member_hidden"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "members/[id]/sharing-accounts.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "members/[id].delete",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "members/[id].put",
+      "tools": [
+        "update_member"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "members/permissions.put",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "members.get",
+      "tools": [
+        "list_members"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "members.post",
+      "tools": [
+        "create_member"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "morphology-findings/[id]/ignore.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "morphology-findings/[id]/tracking.post",
+      "tools": [
+        "set_morphology_tracking"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "morphology-findings/[id].put",
+      "tools": [
+        "update_morphology_finding"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "morphology-trends/merge.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "morphology-trends.get",
+      "tools": [
+        "list_morphology_trends"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "notifications/[id].put",
+      "tools": [
+        "update_notification"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "notifications.get",
+      "tools": [
+        "list_notifications"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "ocr/install.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "ocr/settings.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "ocr/settings.put",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "ocr/status.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "overview.get",
+      "tools": [
+        "get_overview"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reminders/[id]/complete-record.post",
+      "tools": [
+        "complete_reminder_with_record"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reminders/[id].put",
+      "tools": [
+        "update_reminder"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reminders.get",
+      "tools": [
+        "get_process_followups",
+        "list_reminders"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reminders.post",
+      "tools": [
+        "create_reminder"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "report-structured-sections/[id].delete",
+      "tools": [
+        "delete_report_section"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "report-structured-sections/[id].put",
+      "tools": [
+        "update_report_section"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/ai-plan.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/ai.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/assign-member.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/bone-density.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/cancel-processing.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/clinical-facts.post",
+      "tools": [
+        "create_clinical_fact"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/combine-preview.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/combine.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/confirm.post",
+      "tools": [
+        "confirm_report"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/dismiss-member-mismatch.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/duplicate-candidates.get",
+      "tools": [
+        "get_report_duplicate_candidates"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/duplicate-continue.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/duplicate-recheck.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/examinations/duplicates.put",
+      "tools": [
+        "get_report_examinations"
+      ],
+      "kind": "tools",
+      "note": "仅开放列出的基础操作。"
+    },
+    {
+      "route": "reports/[id]/examinations/preview.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/examinations.get",
+      "tools": [
+        "get_report_examinations"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/examinations.put",
+      "tools": [
+        "save_report_examination"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/indicator-catalog.get",
+      "tools": [
+        "search_report_indicator_catalog"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/merge.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/morphology-findings.post",
+      "tools": [
+        "create_morphology_finding"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/notes/[noteId]/assets/[assetId].get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/notes/[noteId].delete",
+      "tools": [
+        "delete_report_note"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/notes/[noteId].patch",
+      "tools": [
+        "save_report_note"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/notes/uploads/[token].get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/notes/uploads.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/notes.get",
+      "tools": [
+        "list_report_notes"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/notes.post",
+      "tools": [
+        "save_report_note"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/observations/[observationId]/reference.put",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/observations/[observationId].delete",
+      "tools": [
+        "delete_report_observation"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/observations/[observationId].put",
+      "tools": [
+        "update_report_observation"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/observations/order.put",
+      "tools": [
+        "set_observation_display_order"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/observations/review.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/observations.post",
+      "tools": [
+        "create_report_observation"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/ocr.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/original/status.get",
+      "tools": [
+        "get_report_original_status"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/original.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/original.head",
+      "tools": [
+        "get_report_original_status"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/original.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/page-appends/[batchId]/confirm.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/page-appends/[batchId]/files/[fileId].post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/page-appends/[batchId]/pages/[pageId].get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/page-appends/[batchId]/retry.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/page-appends/[batchId]/submit.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/page-appends/[batchId].delete",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/page-appends/[batchId].get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/page-appends/import.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/page-appends.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/page-appends.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/pages/[pageId]/ocr.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/pages/[pageId]/original.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/pages/[pageId]/preview.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/pages/[pageId]/rotation.put",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/pages/[pageId]/thumbnail.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/pages/[pageId].delete",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/pages.put",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/refresh-original-narratives.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/reprocess.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/restore.post",
+      "tools": [
+        "restore_report"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/structured-sections.post",
+      "tools": [
+        "create_report_section"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id]/undo-combine-preview.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id]/undo-combine.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports/[id].delete",
+      "tools": [
+        "trash_report"
+      ],
+      "kind": "tools",
+      "note": "仅开放列出的基础操作。"
+    },
+    {
+      "route": "reports/[id].get",
+      "tools": [
+        "get_report"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/[id].put",
+      "tools": [
+        "update_report"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/summary.get",
+      "tools": [
+        "get_report_summary"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "reports/trash-cleanup.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "reports.get",
+      "tools": [
+        "search_reports"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "session.get",
+      "tools": [
+        "get_context"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "setup/guide-dismissed.put",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "setup/status.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "storage.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "symptoms/[id]/observations.post",
+      "tools": [
+        "continue_symptom_observation"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "symptoms/[id].get",
+      "tools": [
+        "get_symptom"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "symptoms/candidates.post",
+      "tools": [
+        "symptom_continuation_candidates"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "symptoms.post",
+      "tools": [
+        "create_symptom"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "system.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "trends/groups/[key].delete",
+      "tools": [
+        "delete_trend_group"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "trends/groups/[key].put",
+      "tools": [
+        "save_trend_group"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "trends/groups/manage.get",
+      "tools": [
+        "list_trend_groups"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "trends/groups.get",
+      "tools": [
+        "query_trend_series"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "trends/groups.post",
+      "tools": [
+        "save_trend_group"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "trends/pending.get",
+      "tools": [
+        "list_pending_examinations"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "trends/pins.delete",
+      "tools": [
+        "set_trend_pin"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "trends/pins.post",
+      "tools": [
+        "set_trend_pin"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "trends/snapshot/charts.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "trends/snapshot/details.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "trends/snapshot/series.get",
+      "tools": [
+        "query_trend_series"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "trends/snapshot/status.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "trends/snapshot.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "trends.get",
+      "tools": [
+        "list_trends",
+        "query_trend_series"
+      ],
+      "kind": "tools",
+      "note": "仅开放列出的基础操作。"
+    },
+    {
+      "route": "uploads/staged/[key]/complete.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "uploads/staged/[key]/files/[index].post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "uploads/staged/[key].delete",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "uploads/staged.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "uploads/workflow/preview.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "uploads/workflow.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "uploads.post",
+      "tools": [
+        "import_uploaded_reports"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "vaccinations/[id]/restore.post",
+      "tools": [
+        "restore_vaccination"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "vaccinations/[id].delete",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "vaccinations/[id].get",
+      "tools": [
+        "get_vaccination"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "vaccinations/[id].patch",
+      "tools": [
+        "update_vaccination"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "vaccinations/documents.get",
+      "tools": [
+        "list_vaccination_documents"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "vaccinations/with-original.post",
+      "tools": [],
+      "kind": "application_only",
+      "note": "仅在应用内操作。"
+    },
+    {
+      "route": "vaccinations.get",
+      "tools": [
+        "list_vaccinations"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "vaccinations.post",
+      "tools": [
+        "create_vaccination"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    },
+    {
+      "route": "wechat-group.get",
+      "tools": [
+        "get_community_help"
+      ],
+      "kind": "tools",
+      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+    }
+  ],
+  "additionalActions": {
+    "连接能力发现": [
+      "list_capabilities"
+    ],
+    "报告上传句柄": [
+      "create_file_upload"
+    ],
+    "日常记录查询": [
+      "list_measurements",
+      "get_medication",
+      "get_medication_intake"
+    ],
+    "接种记录回收": [
+      "trash_vaccination"
+    ],
+    "就诊上下文和参考范围": [
+      "get_doctor_context",
+      "get_observation_reference"
+    ]
+  }
+}

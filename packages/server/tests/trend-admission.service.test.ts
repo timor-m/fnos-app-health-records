@@ -119,7 +119,14 @@ test('raw trend channel shares detail admission, isolates contexts, and responds
     assert.equal(pendingIssue.reportId, 'manual', 'open the pending record rather than a newer usable record');
     assert.equal(pendingIssue.reason, getReportDetail(user, 'manual').observations.find(o => o.id === 'manual')?.displayReason, 'governance explains the same admission failure as report detail');
     assert.equal(series().some(s => s.points.some(p => p.reportId === 'manual')), false);
+    db.exec(`INSERT INTO observations (id,report_id,item_name,result_text,numeric_value,unit)
+      VALUES ('sibling','manual','合成对照项','1',1,'U/L')`);
+    normalizeReportObservations('manual');
+    db.exec(`CREATE TEMP TRIGGER guard_sibling BEFORE INSERT ON observation_normalizations
+      WHEN NEW.observation_id='sibling' BEGIN SELECT RAISE(ABORT,'unrelated normalization'); END`);
     updateManualObservation(user, 'manual', 'manual', { itemName: raw.itemName, resultText: '2', numericValue: 2, unit: 'U/L' });
+    db.exec("DROP TRIGGER guard_sibling");
+    db.exec("DELETE FROM observations WHERE id='sibling'");
     assert.equal(series().some(s => s.points.some(p => p.reportId === 'manual')), true);
     assert.equal(getReportDetail(user, 'manual').observations.find(o => o.id === 'manual')?.displayTier, 'primary');
     db.prepare("UPDATE observation_normalizations SET quality = 'excluded' WHERE observation_id = 'manual'").run();

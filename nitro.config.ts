@@ -19,6 +19,7 @@ export default defineNitroConfig({
   },
   /* 压缩服务端产物，减小 fnOS 安装包体积 */
   minify: true,
+  serverAssets: [{baseName:'mcp-docs',dir:'docs',pattern:'MCP_USAGE.md'}],
   publicAssets: [
     {
       dir: ".ui-dist",

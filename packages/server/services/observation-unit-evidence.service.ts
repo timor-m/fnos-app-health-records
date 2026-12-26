@@ -4,12 +4,7 @@ function ids(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && Boolean(id.trim())) : [];
 }
 
-/** Read only local planner provenance, and verify every referenced line against this report's OCR. */
-export function linkedObservationUnitQuotes(reportId: string, evidenceJson: string): string[] {
-  let entries: any[];
-  try { const parsed = JSON.parse(evidenceJson); if (!Array.isArray(parsed)) return []; entries = parsed; } catch { return []; }
-  const scoped = entries.filter(entry => entry?.table?.sourceMap?.unit);
-  if (!scoped.length) return [];
+function readUnitIndex(reportId: string) {
   const pages = getDatabase().prepare(`SELECT p.page_number AS pageNumber, o.lines_json AS linesJson
     FROM report_pages p JOIN ocr_results o ON o.page_id = p.id WHERE p.report_id = ?`).all(reportId) as Array<{ pageNumber: number; linesJson: string }>;
   const lines = new Map<string, { page: number; text: string }>();
@@ -25,6 +20,25 @@ export function linkedObservationUnitQuotes(reportId: string, evidenceJson: stri
       lines.set(key, { page: page.pageNumber, text: line.text });
     });
   }
+  return {lines, ambiguous, pageNumbers: [...new Set(pages.map(page=>page.pageNumber))]};
+}
+
+// One synchronous calculation owns this reader. Never retain OCR across requests.
+export function createUnitIndexReader() {
+  let last: { reportId:string; index:ReturnType<typeof readUnitIndex> } | undefined;
+  return (reportId:string) => {
+    if(last?.reportId!==reportId)last={reportId,index:readUnitIndex(reportId)};
+    return last.index;
+  };
+}
+
+/** Read only local planner provenance, and verify every referenced line against this report's OCR. */
+export function linkedObservationUnitQuotes(reportId: string, evidenceJson: string, readIndex = readUnitIndex): string[] {
+  let entries: any[];
+  try { const parsed = JSON.parse(evidenceJson); if (!Array.isArray(parsed)) return []; entries = parsed; } catch { return []; }
+  const scoped = entries.filter(entry => entry?.table?.sourceMap?.unit);
+  if (!scoped.length) return [];
+  const {lines,ambiguous,pageNumbers} = readIndex(reportId);
   const quotes: string[] = [];
   for (const entry of scoped) {
     const unit = entry.table.sourceMap.unit;
@@ -39,7 +53,7 @@ export function linkedObservationUnitQuotes(reportId: string, evidenceJson: stri
     let sourcePage = unit.inherited === true ? Number(entry.table.headerSourcePageNumber) : rowPage;
     if (unit.inherited === true && !sourcePage) {
       // Legacy provenance lacks a page: accept only when every id unambiguously resolves to one page.
-      const candidatePages = [...new Set(pages.map(page => page.pageNumber))].filter(page => page <= rowPage
+      const candidatePages = pageNumbers.filter(page => page <= rowPage
         && sourceIds.every(id => lines.has(`${page}:${id}`)));
       if (candidatePages.length !== 1) continue;
       sourcePage = candidatePages[0];

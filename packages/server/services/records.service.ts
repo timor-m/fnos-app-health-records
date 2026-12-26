@@ -1,3 +1,4 @@
+import { createUnitIndexReader } from './observation-unit-evidence.service';
 import { listBackupNotifications, updateBackupNotification } from './backup-notifications.service';
 import { acquireBackupOperation, backupOperationActive } from '../utils/backup-state';
 import { automaticBackupCatalog, resolveAutomaticBackup, forgetAutomaticBackup } from './backup-destination.service';
@@ -754,7 +755,7 @@ export function listMembers(user: RequestUser) {
     ORDER BY CASE WHEN ap.self_member_id=hm.id THEN 0 ELSE 1 END, hm.created_at
   `,
     )
-    .all(user.id,user.id).map(member=>({...member,notesVersion:memberNotesVersion(member.notes),careBackgroundVersion:memberBackgroundVersion(member)} as typeof member & {careBackgroundVersion:string;notesVersion:string}));
+    .all(user.id,user.id).filter(member=>!user.agentMemberIds || user.agentMemberIds.includes(String(member.id))).map(member=>({...member,notesVersion:memberNotesVersion(member.notes),careBackgroundVersion:memberBackgroundVersion(member)} as typeof member & {careBackgroundVersion:string;notesVersion:string}));
 }
 
 export function listReports(
@@ -1306,7 +1307,8 @@ export function getReportDetail(
       n.confidence AS normalizationConfidence, n.match_reason AS normalizationReason,
       n.excluded_reason AS normalizationExcludedReason, n.matched_by AS normalizationMatchedBy,
       c.explanation AS canonicalExplanation, c.default_unit AS catalogDefaultUnit, c.reference_range_json AS dictionaryReferenceJson,
-      manual_override.id IS NOT NULL AS manualReviewed,
+      json_extract(manual_override.fields_json,'$._agentReview') AS reviewJson,
+      (manual_override.id IS NOT NULL AND COALESCE(json_extract(manual_override.fields_json,'$._agentImported'),0)=0) AS manualReviewed,
       EXISTS (SELECT 1 FROM report_extractions e WHERE e.report_id = o.report_id) AS hasAiExtraction,
       COALESCE(manual_override.is_manual_created, 0) AS manualCreated,
       manual_override.canonical_key AS manualCanonicalKey
@@ -1324,6 +1326,7 @@ export function getReportDetail(
       const row = item as unknown as Observation & {
         examinationInstitution: string | null;
         evidenceJson: string;
+        reviewJson: string | null;
         normalizationMatchedBy: string | null;
         hasAiExtraction: number;
         dictionaryReferenceJson: string | null;
@@ -1333,7 +1336,11 @@ export function getReportDetail(
         row.evidenceJson,
         null,
       );
-      const display = classifyObservationDisplay({
+      const agentReview = row.reviewJson ? parseJson<Observation['agentReview']>(row.reviewJson,undefined) : undefined;
+      const display = agentReview && agentReview.disposition!=='verify'
+        ? {displayTier:'secondary' as const,displayCategory:agentReview.disposition==='qualitative'?'qualitative_finding' as const:'technical_measurement' as const,
+           displayReason:agentReview.reason}
+        : classifyObservationDisplay({
         normalizationQuality: row.normalizationQuality,
         normalizationExcludedReason: row.normalizationExcludedReason,
         normalizationMatchedBy: row.normalizationMatchedBy,
@@ -1405,6 +1412,7 @@ export function getReportDetail(
           }
         : null;
       const {
+        reviewJson: _reviewJson,
         normalizationMatchedBy: _normalizationMatchedBy,
         dictionaryReferenceJson: _dictionaryReferenceJson,
         catalogDefaultUnit: _catalogDefaultUnit,
@@ -1413,6 +1421,7 @@ export function getReportDetail(
       } = row;
       return {
         ...observation,
+        ...(agentReview?{agentReview}:{}),
         // 登记了表示法的指标（如视力的小数/五分记录法）在趋势口径统一为 canonical 值，
         // 报告详情同步展示换算后的趋势值。
         canonicalValue: row.canonicalValue !== null
@@ -1802,6 +1811,7 @@ export function getReportDetail(
     identifiers: parseJson(row.identifiersJson, {}),
     clinicians: parseJson(row.cliniciansJson, {}),
     pages,
+    ingestionSource: getDatabase().prepare("SELECT 1 FROM agent_report_sources WHERE report_id=?").get(reportId) ? "mcp_structured" : null,
     originalNarrativeSourceStatus: getOriginalNarrativeSourceStatus(reportId),
     observations,
     observationDisplayOrder: readObservationDisplayOrder(reportId),
@@ -3905,8 +3915,7 @@ export function updateReportFields(
     "source_version = source_version + 1",
     "updated_at = CURRENT_TIMESTAMP",
   );
-  db.exec("BEGIN IMMEDIATE");
-  try {
+  runInTransaction(db, () => {
     if (input.expectedSourceVersion !== undefined) {
       const current = db.prepare('SELECT source_version AS version FROM reports WHERE id=?').get(reportId) as {version:number};
       if (!Number.isInteger(input.expectedSourceVersion) || input.expectedSourceVersion !== current.version) {
@@ -3937,11 +3946,7 @@ export function updateReportFields(
         manualFieldKeys: changedManualFields.map((field) => field.fieldKey),
       }),
     );
-    db.exec("COMMIT");
-  } catch (error) {
-    rollbackAfterError(db);
-    throw error;
-  }
+  });
   return getReportDetail(user, reportId);
 }
 
@@ -5165,7 +5170,7 @@ export function computeTrendSeries(options: TrendComputationOptions) {
       c.default_unit AS catalogDefaultUnit,
       c.explanation AS catalogExplanation,
       EXISTS (SELECT 1 FROM report_extractions e WHERE e.report_id = o.report_id) AS hasAiExtraction,
-      EXISTS (SELECT 1 FROM observation_field_overrides v WHERE v.observation_id = o.id) AS manualReviewed,
+      EXISTS (SELECT 1 FROM observation_field_overrides v WHERE v.observation_id = o.id AND COALESCE(json_extract(v.fields_json,'$._agentImported'),0)=0) AS manualReviewed,
       c.reference_range_json AS dictionaryReferenceJson,
       r.id AS reportId,
       r.member_id AS memberId,
@@ -5249,8 +5254,9 @@ export function computeTrendSeries(options: TrendComputationOptions) {
     new Set(rows.map((row) => row.reportId)),
   );
   const referenceReaders=new Map<string,ReturnType<typeof createReportReferenceRuleReader>>();
+  const readUnitIndex = createUnitIndexReader();
   const mappedRows = rows.map((row) => {
-    const admission = assessTrendAdmission(row);
+    const admission = assessTrendAdmission(row, readUnitIndex);
     const rawContext = row.examinationId ? {method:row.examinationMethod,specimen:row.examinationSpecimen} : comparisonContexts.get(row.reportId);
     const rawMethod = row.method && !/^(?:ai|ocr|manual)$/i.test(row.method.trim()) ? row.method.trim() : rawContext?.method?.trim() || '';
     const rawSpecimen = rawContext?.specimen?.trim() || '';
@@ -8512,7 +8518,13 @@ function restoreBackupFromArchive(user:RequestUser,archivePath:string,backupId:s
   ensureBackupValidationPassed(validateExtractedBackup(rollbackRoot));
   const staged=prepareRestoredDatabase(join(root,'db','health-records.sqlite'));
   let identityRebind:ReturnType<typeof rebindRestoredAdministrator>;
-  try {preserveFeedbackInstallation(staged,getDatabase());identityRebind=rebindRestoredAdministrator(user,credential,plan.strategy,plan.identitySubject,staged,plan.accessPolicy==='admin_takeover');} finally {staged.close();}
+  try {
+   staged.prepare("DELETE FROM app_settings WHERE setting_key='agent.settings'").run();
+   if(staged.prepare("SELECT 1 FROM sqlite_master WHERE name='agent_grants' AND type='table'").get()) {
+    staged.prepare('UPDATE agent_grants SET revoked_at=?').run(Date.now());
+    staged.prepare("UPDATE agent_operations SET status='expired',result_json=NULL WHERE status='pending'").run();
+   }
+   preserveFeedbackInstallation(staged,getDatabase());identityRebind=rebindRestoredAdministrator(user,credential,plan.strategy,plan.identitySubject,staged,plan.accessPolicy==='admin_takeover');} finally {staged.close();}
   atomicStorageJson(journal,{version:1,safetyBackupId:safetyBackup.id,rollbackRoot,phase:'switching'});
   restorePlans.delete(plan.token);
   closeDatabase(); switched=true;

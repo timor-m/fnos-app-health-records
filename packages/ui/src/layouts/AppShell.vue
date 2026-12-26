@@ -36,7 +36,8 @@ onBeforeUnmount(() => { if (startupNoticeRefresh) clearTimeout(startupNoticeRefr
 type SetupGuideStatus = { ocrInstalled: boolean; aiConfigured: boolean; guideDismissed: boolean };
 const setupGuideOpen = ref(false);
 onMounted(async () => {
-  if (!app.session.value?.isAdmin) return;
+  const session = app.session.value;
+  if (!session?.isAdmin || session.provider === "development") return;
   try {
     const status = await request<SetupGuideStatus>("setup/status");
     if (!status.guideDismissed && (!status.ocrInstalled || !status.aiConfigured)) setupGuideOpen.value = true;
