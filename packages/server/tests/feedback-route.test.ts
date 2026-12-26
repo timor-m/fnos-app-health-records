@@ -16,6 +16,7 @@ test('local authenticated route forwards only feedback operations and edited ima
  const dir=mkdtempSync(join(tmpdir(),'feedback-route-')),env={...process.env},originalFetch=globalThis.fetch;
  process.env.STORAGE_DIR=dir;process.env.DISABLE_JOB_RUNNER='true';delete process.env.TRIM_SYS_MACHINE_ID;
  const calls:{url:string;headers:Headers;body?:BodyInit|null}[]=[];
+ process.env.FEEDBACK_MOCKED = '1';
  globalThis.fetch=async(url,init)=>{calls.push({url:String(url),headers:new Headers(init?.headers),body:init?.body});return Response.json({success:true,data:String(url).endsWith('/feedback-attachments')?{id:1,url:'/uploads/example.png',relativePath:'private'}:init?.method==='POST'?{number:'B0001',status:'received',version:1}:{items:[],total:0}});};
  let authenticated=false;
  const app=new H3();app.use(e=>{e.context.requestUser={id:'synthetic',authenticated};});app.all('/api/feedback/**:path',handler);
@@ -52,6 +53,7 @@ test('list pages make one remote request and compare only returned states withou
  const calls:string[]=[];
  const items=Array.from({length:20},(_,i)=>({number:'B'+String(i+21).padStart(4,'0'),status:'confirmed',version:2}));
  let result={items,total:61,page:2,pageSize:20};
+ process.env.FEEDBACK_MOCKED = '1';
  globalThis.fetch=async url=>{calls.push(String(url));return Response.json({success:true,data:result});};
  const app=new H3();app.use(e=>{e.context.requestUser={id:'synthetic',authenticated:true};});app.all('/api/feedback/**:path',handler);
  try {
@@ -79,6 +81,7 @@ test('search and filters preserve remote pagination; invalid pages and failed re
  const calls:string[]=[];
  const result={items:[{number:'B0021',status:'received',version:1}],total:25,page:2,pageSize:20};
  let fail=false;
+ process.env.FEEDBACK_MOCKED = '1';
  globalThis.fetch=async url=>{calls.push(String(url));if(fail)throw new Error('synthetic outage');return Response.json({success:true,data:result});};
  const app=new H3();app.use(e=>{e.context.requestUser={id:'synthetic',authenticated:true};});app.all('/api/feedback/**:path',handler);
  try {
@@ -107,6 +110,7 @@ test('attachment proxy requires local login, injects installation identity and r
  const dir=mkdtempSync(join(tmpdir(),'feedback-image-')),env={...process.env},originalFetch=globalThis.fetch;
  process.env.STORAGE_DIR=dir;process.env.DISABLE_JOB_RUNNER='true';delete process.env.TRIM_SYS_MACHINE_ID;
  const calls:{url:string;headers:Headers}[]=[];let authenticated=false,denied=false;
+ process.env.FEEDBACK_MOCKED = '1';
  globalThis.fetch=async(url,init)=>{calls.push({url:String(url),headers:new Headers(init?.headers)});assert.equal(init?.redirect,'error');return denied?Response.json({success:false},{status:404}):new Response('synthetic-image',{headers:{'Content-Type':'image/png','Set-Cookie':'untrusted=1'}});};
  const app=new H3();app.use(e=>{e.context.requestUser={id:'synthetic',authenticated};});app.all('/api/feedback/**:path',handler);
  try {
@@ -124,6 +128,7 @@ test('fnOS machine id uses apps v1 device header and dual-passes legacy client w
  const dir=mkdtempSync(join(tmpdir(),'feedback-device-')),env={...process.env},originalFetch=globalThis.fetch;
  process.env.STORAGE_DIR=dir;process.env.DISABLE_JOB_RUNNER='true';process.env.TRIM_SYS_MACHINE_ID='fnos-device-001';
  const calls:{url:string;headers:Headers}[]=[];
+ process.env.FEEDBACK_MOCKED = '1';
  globalThis.fetch=async(url,init)=>{calls.push({url:String(url),headers:new Headers(init?.headers)});return Response.json({success:true,data:{items:[],total:0}});};
  const app=new H3();app.use(e=>{e.context.requestUser={id:'synthetic',authenticated:true};});app.all('/api/feedback/**:path',handler);
  try {

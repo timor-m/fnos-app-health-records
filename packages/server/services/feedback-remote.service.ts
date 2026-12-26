@@ -10,6 +10,14 @@ type FeedbackRemoteDependencies = {
   resolveIdentity: () => FeedbackAppsIdentity;
 };
 
+export function feedbackDisabled(env: NodeJS.ProcessEnv = process.env) {
+  return env.FEEDBACK_DISABLED === '1' || env.NODE_ENV === 'test' || !!env.NODE_TEST_CONTEXT || env.VITEST === 'true';
+}
+
+export function feedbackDebug(authMode: string, platform: string = process.platform, env: NodeJS.ProcessEnv = process.env) {
+  return authMode === 'development' || platform === 'darwin' || env.FEEDBACK_DEBUG === '1';
+}
+
 const defaultDependencies = (): FeedbackRemoteDependencies => ({
   fetch: globalThis.fetch,
   resolveIdentity: () => resolveFeedbackAppsIdentity(),
@@ -24,12 +32,17 @@ function upstreamErrorCode(payload: { data?: unknown; code?: unknown }): string 
   return undefined;
 }
 
-export async function sendFeedbackRequest(path: string, options: {method?:'GET'|'POST';body?:BodyInit;key?:string;json?:boolean;image?:boolean;signal?:AbortSignal}={}, dependencies: FeedbackRemoteDependencies = defaultDependencies()) {
+export async function sendFeedbackRequest(path: string, options: {method?:'GET'|'POST';body?:BodyInit;key?:string;json?:boolean;image?:boolean;signal?:AbortSignal}={}, dependencies?: FeedbackRemoteDependencies) {
+  const mocked = process.env.NODE_TEST_CONTEXT && process.env.FEEDBACK_MOCKED === '1';
+  if (!dependencies && !mocked && feedbackDisabled()) {
+    throw createError({ statusCode: 503, statusMessage: 'Feedback disabled' });
+  }
+  dependencies ??= defaultDependencies();
   const config = getAppConfig();
   const identity = dependencies.resolveIdentity();
   const headers: Record<string,string>={...identity.headers,'x-version':config.appVersion,'User-Agent':feedbackUserAgent(config.appVersion,deploymentType(config.authMode))};
   // Development opt-out: upstream skips installation statistics when x-debug is present.
-  if(config.authMode==='development') headers['x-debug']='1';
+  if(feedbackDebug(config.authMode)) headers['x-debug']='1';
   if(options.key) headers['Idempotency-Key']=options.key;
   if(options.json) headers['Content-Type']='application/json';
   let response: Response;

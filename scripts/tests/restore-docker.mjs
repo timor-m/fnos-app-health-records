@@ -57,7 +57,7 @@ try {
   docker(['info', '--format', '{{.ServerVersion}}']);
   docker(['image','inspect',baseImage]);
   console.log('Starting packaged fnOS gateway adapter with synthetic accounts');
-  source = spawn(process.execPath, [launcher], { cwd: root, env: { ...process.env, COPYFILE_DISABLE: '1', NODE_ENV: 'production', AUTH_MODE: 'fnos', FNOS_SOCKET_PATH: socket, STORAGE_DIR: join(temporary, 'source'), GATEWAY_PREFIX: '/', DISABLE_JOB_RUNNER: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  source = spawn(process.execPath, [launcher], { cwd: root, env: { ...process.env, COPYFILE_DISABLE: '1', FEEDBACK_DISABLED: '1', NODE_ENV: 'production', AUTH_MODE: 'fnos', FNOS_SOCKET_PATH: socket, STORAGE_DIR: join(temporary, 'source'), GATEWAY_PREFIX: '/', DISABLE_JOB_RUNNER: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] });
   source.stdout.on('data', chunk => { sourceLog += chunk; }); source.stderr.on('data', chunk => { sourceLog += chunk; });
   await waitFor(async () => (await gateway('session')).ok);
   const first = await data(await gateway('members', jsonBody({ displayName: 'synthetic-one', createSelf: true })));
@@ -76,7 +76,7 @@ try {
   for (const file of ['package.json', 'template.config.json']) cpSync(join(root, file), join(context, file));
   writeFileSync(join(context, 'Dockerfile'), `FROM ${baseImage}\nWORKDIR /app\nCOPY --chown=1000:1000 . /app/\nUSER 1000:1000\nENTRYPOINT []\nCMD ["node","scripts/start.mjs"]\n`);
   docker(['build', '-t', image, context]); imageBuilt = true;
-  docker(['run', '-d', '--name', name, '--tmpfs', '/data:uid=1000,gid=1000,mode=0700', '-p', '127.0.0.1::3334', '-e', `APP_VERSION=${version}`, '-e', 'AUTH_MODE=local', '-e', 'NODE_ENV=production', '-e', 'GATEWAY_PREFIX=/', '-e', 'STORAGE_DIR=/data', '-e', 'HOST=0.0.0.0', '-e', 'PORT=3334', '-e', 'DISABLE_JOB_RUNNER=true', image]); containerStarted = true;
+  docker(['run', '-d', '--name', name, '--tmpfs', '/data:uid=1000,gid=1000,mode=0700', '-p', '127.0.0.1::3334', '-e', `APP_VERSION=${version}`, '-e', 'AUTH_MODE=local', '-e', 'NODE_ENV=production', '-e', 'GATEWAY_PREFIX=/', '-e', 'STORAGE_DIR=/data', '-e', 'HOST=0.0.0.0', '-e', 'PORT=3334', '-e', 'FEEDBACK_DISABLED=1', '-e', 'DISABLE_JOB_RUNNER=true', image]); containerStarted = true;
   const address = docker(['port', name, '3334/tcp']);
   const origin = `http://${address}`;
   await waitFor(async () => (await fetch(`${origin}/healthz`,{signal:AbortSignal.timeout(5000)})).ok);

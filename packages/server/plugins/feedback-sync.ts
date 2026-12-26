@@ -1,3 +1,4 @@
+import { feedbackDisabled } from '../services/feedback-remote.service';
 import { definePlugin } from 'nitro';
 import { getDatabase, initializeDatabaseForStartup } from '../database/client';
 import { resolveFeedbackAppsIdentity } from '../services/feedback-installation.service';
@@ -7,7 +8,7 @@ import { storageMigrationPaused } from '../utils/storage-migration-state';
 
 export default definePlugin(() => {
   try {
-    if (getAppConfig().storageError || storageMigrationPaused()) return;
+    if (feedbackDisabled() || getAppConfig().storageError || storageMigrationPaused()) return;
     if (initializeDatabaseForStartup()) return;
     const db = getDatabase();
     // fnOS with TRIM_SYS_MACHINE_ID skips creating a local x-client-id; Docker still ensures one.

@@ -4,7 +4,7 @@ import { validateFeedbackEnvironment } from '../services/feedback-validation';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FEEDBACK_APP_ID, type FeedbackAppsIdentity } from '../services/feedback-installation.service';
-import { sendFeedbackRequest } from '../services/feedback-remote.service';
+import { feedbackDebug, feedbackDisabled, sendFeedbackRequest } from '../services/feedback-remote.service';
 
 const syntheticIdentity = (clientId = 'synthetic'): FeedbackAppsIdentity => ({
   headers: { 'x-app-id': FEEDBACK_APP_ID, 'x-client-id': clientId },
@@ -19,7 +19,7 @@ const deps = (fetch: typeof globalThis.fetch, identity: FeedbackAppsIdentity = s
 
 test('feedback proxy uses fixed HTTPS destination, server identity, idempotency and no redirects',async()=>{
  let calls=0;
- const fetch:typeof globalThis.fetch=async (url,options)=>{calls++;assert.equal(String(url),'https://gateway.lby.link/apps/v1/feedbacks');assert.equal(new Headers(options?.headers).get('x-app-id'),FEEDBACK_APP_ID);assert.equal(new Headers(options?.headers).get('x-client-id'),'synthetic');assert.equal(new Headers(options?.headers).get('x-version'), getAppConfig().appVersion);assert.equal(new Headers(options?.headers).get('x-debug'), getAppConfig().authMode==='development'?'1':null);assert.equal(new Headers(options?.headers).get('Idempotency-Key'),'retry-test');assert.equal(options?.redirect,'error');assert.equal(new Headers(options?.headers).get('cookie'),null);return Response.json({success:true,data:{number:'B0001'}});};
+ const fetch:typeof globalThis.fetch=async (url,options)=>{calls++;assert.equal(String(url),'https://gateway.lby.link/apps/v1/feedbacks');assert.equal(new Headers(options?.headers).get('x-app-id'),FEEDBACK_APP_ID);assert.equal(new Headers(options?.headers).get('x-client-id'),'synthetic');assert.equal(new Headers(options?.headers).get('x-version'), getAppConfig().appVersion);assert.equal(new Headers(options?.headers).get('x-debug'), feedbackDebug(getAppConfig().authMode)?'1':null);assert.equal(new Headers(options?.headers).get('Idempotency-Key'),'retry-test');assert.equal(options?.redirect,'error');assert.equal(new Headers(options?.headers).get('cookie'),null);return Response.json({success:true,data:{number:'B0001'}});};
  assert.deepEqual(await sendFeedbackRequest('/tickets',{method:'POST',key:'retry-test',json:true,body:'{}'},deps(fetch)),{number:'B0001'});assert.equal(calls,1);
 });
 
@@ -109,4 +109,21 @@ test('PDF attachment bytes use the same private bounded download proxy',async()=
  const result=await sendFeedbackRequest('/attachments/42',{image:true},deps(async()=>new Response('%PDF-synthetic',{headers:{'Content-Type':'application/pdf'}}))) as {bytes:Buffer;mimeType:string};
  assert.equal(result.mimeType,'application/pdf');assert.equal(result.bytes.toString(),'%PDF-synthetic');
  await assert.rejects(sendFeedbackRequest('/attachments/42',{image:true},deps(async()=>new Response('too large',{headers:{'Content-Type':'application/pdf','Content-Length':String(10*1024*1024+1)}}))));
+});
+
+test('macOS production-mode simulations are debug, real Linux deployments report normally', () => {
+  for (const mode of ['fnos', 'local']) {
+    assert.equal(feedbackDebug(mode, 'darwin', {}), true);
+    assert.equal(feedbackDebug(mode, 'linux', { FEEDBACK_DEBUG: '1' }), true);
+    assert.equal(feedbackDebug(mode, 'linux', {}), false);
+  }
+  assert.equal(feedbackDisabled({ NODE_ENV: 'production' }), false);
+  assert.equal(feedbackDisabled({ NODE_ENV: 'production', FEEDBACK_DISABLED: '1' }), true);
+  assert.equal(feedbackDisabled({ NODE_ENV: 'test' }), true);
+});
+
+test('node tests block default feedback transport before installation lookup', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw Error('unexpected network'); });
+  await assert.rejects(sendFeedbackRequest('/tickets'), { statusCode: 503 });
+  assert.equal(fetch.mock.callCount(), 0);
 });

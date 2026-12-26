@@ -154,6 +154,7 @@ test('local route retains login guard and browser no-store, reuses installation 
   delete process.env.TRIM_SYS_MACHINE_ID;
   let authenticated = false, fail = false;
   const calls: { url: string; headers: Headers }[] = [];
+  process.env.FEEDBACK_MOCKED = '1';
   globalThis.fetch = async (url, options) => {
     calls.push({ url: String(url), headers: new Headers(options?.headers) });
     assert.equal(options?.method, 'GET');
