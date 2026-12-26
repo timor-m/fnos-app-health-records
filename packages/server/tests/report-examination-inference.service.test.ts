@@ -274,3 +274,13 @@ test('abnormal arrow columns do not lose source dates or hide ambiguous rows and
   }
  }
 });
+
+test('only an explicitly confirmed single undated page may use the shared examination time',()=>{
+ const row='合成指标 | 80 | U/L';
+ const check=(lines:string[],date?:string)=>inferObservationExamination(observation(row),[page(lines)],null,date);
+ assert.equal(check([row]).certain,false);
+ assert.equal(check([row],'2025-01-02').examinedAt,'2025-01-02');
+ assert.equal(check(['历史结果',row],'2025-01-02').certain,false);
+ assert.equal(check(['检查日期：2025-02-03',row],'2025-01-02').examinedAt,'2025-02-03');
+ assert.equal(inferObservationExamination(observation(row),[page([row]),page([row],2)],null,'2025-01-02').certain,false);
+});

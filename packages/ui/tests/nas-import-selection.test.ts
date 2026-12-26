@@ -48,6 +48,18 @@ async function open(location: RouteLocationRaw = '/upload') {
 const boxes = () => view().findAll('.local-entry input[type="checkbox"]');
 const organizer = () => view().get('.local-file-modal .upload-organizer');
 
+it('keeps the original upload layout with camera, measurement photos and NAS import', async () => {
+  await open();
+  expect(wrapper.get('.upload-content-types [aria-pressed="true"]').text()).toContain('报告资料');
+  expect(wrapper.get('.upload-content-types button:disabled').text()).toContain('影像');
+  expect(wrapper.get('.drop-zone > strong').text()).toContain('测量照片');
+  expect(wrapper.get('.drop-zone > .drop-hint .drop-hint-rest').text()).toContain('报告组织方式');
+  const actions = wrapper.get('.drop-actions');
+  expect(actions.find('input[multiple]').exists()).toBe(true);
+  expect(actions.find('input[capture="environment"]').exists()).toBe(true);
+  expect(actions.find('.nas-import-button').exists()).toBe(true);
+});
+
 it('selects two JPGs, settles rendering and submits both in one merged report', async () => {
   await open();
   expect(wrapper.find('.upload-event-return').exists()).toBe(false);

@@ -1,3 +1,4 @@
+import { preferTableReadings, compareExistingReadings } from "./original-reading";
 import { parseNarrativeSectionReferences, originalNarrativeFields, type NarrativeSectionReference } from './report-original-narrative';
 import {measurementModalities} from '../../shared/measurement-indicators';
 import {parseCardiacUltrasoundPage} from './cardiac-ultrasound-parser';
@@ -399,7 +400,16 @@ export type AiExtractionInput = {
   outputTokenScale?: number;
 };
 
+export type OriginalReadIssue = {
+  local?: Pick<AiObservation,"itemName"|"resultText"|"unit">;
+  area?: AiEvidence["visionRegion"];
+  lineIds: string[];
+  reason: "missing" | "conflict" | "invalid" | "proposal" | "aligned";
+  candidate?: Pick<AiObservation, "itemName" | "resultText" | "unit">;
+};
+
 export type AiExtractionResult = {
+  originalQuality?: { skipped?:"directory"|"guide"; expected: number; firstPass: number; rechecked: boolean; split?:boolean; issues: OriginalReadIssue[] };
   /** Internal provenance marker, never accepted from model JSON. */
   originalNarratives?: true;
   visionCoverage?:{reviewedPages:number[];unreviewedPages:number[]};
@@ -1293,7 +1303,7 @@ export function isAiExtractionConfigured() {
   const settings = getAiTaskSettings("report_extraction", true);
   return (
     settings.enabled &&
-    Boolean(settings.model && settings.baseUrl) &&
+    Boolean((settings.originalReadEnabled ? settings.visionModel : settings.model) && settings.baseUrl) &&
     aiProviderHasCredentials(settings.provider, settings.apiKey, settings.headers)
   );
 }
@@ -2662,6 +2672,7 @@ function deterministicReportDates(reportId: string) {
     examinedAt: find(["体检日期", "检查日期", "检查时间"]),
     orderedAt: findUnique(["申请时间", "申请日期", "开单时间"]),
     sampledAt: findUnique(["采样时间", "采样日期", "采血时间", "标本采集时间"]),
+    reviewedAt: findUnique(["审核时间", "审核日期"]),
     receivedAt: findUnique(["接收时间", "接收日期", "签收时间"]),
   };
 }
@@ -3001,7 +3012,7 @@ function persistedCoordinateEvidenceMatches(
  * “伪造前缀 + 一小段真实 OCR”绕过校验。没有命中的 evidence 会被清空；当报告存在已完成
  * OCR 时，后续持久化门禁会拒绝没有任何可核验证据的 AI observation。
  */
-function validatePersistedObservationEvidence(
+export function validatePersistedObservationEvidence(
   reportId: string,
   observations: AiObservation[],
 ) {
@@ -3069,7 +3080,7 @@ function validatePersistedObservationEvidence(
     ...(sourceSection ? { sectionName: sourceSection } : {}),
     evidence: uniqueObservationEvidence(
       observation.evidence.flatMap((evidence): AiEvidence[] => {
-        if (evidence.source === 'vision' && evidence.imageOnly && pages.has(evidence.pageNumber)) {
+        if (evidence.source === 'vision' && evidence.imageOnly && (pages.has(evidence.pageNumber) || plannedPages.has(evidence.pageNumber))) {
           return [{...evidence, coordinateVerified: undefined}];
         }
         const quote = compactPersistedEvidence(evidence.quote);
@@ -3329,6 +3340,7 @@ function enrichPersistedObservationEvidence(
     ...observation,
     evidence: observation.evidence.map((evidence) => {
       evidence = { ...evidence, pageId: plannedPages.find(page => page.pageNumber === evidence.pageNumber)?.pageId };
+      if (evidence.source === 'vision' && evidence.imageOnly) return evidence;
       const quote = compactPersistedEvidence(evidence.quote);
       const pageLines = linesByPage.get(evidence.pageNumber) || [];
       const exactLine = pageLines.find(
@@ -3926,6 +3938,17 @@ function protectedStructuredSections(reportId: string) {
   }));
 }
 
+// A comparison must not trigger legacy repairs or reclassify existing rows, even on job resume.
+export function normalizePublishedExtraction(reportId: string, jobId: string) {
+  const comparison = getDatabase().prepare(`
+    SELECT 1 FROM report_extractions WHERE report_id=? AND job_id=?
+      AND prompt_version IN ('original-read-v3','original-read-v4') AND json_valid(fields_json)
+      AND json_extract(fields_json, '$.comparisonOnly')=1
+  `).get(reportId, jobId);
+  if (comparison) return {scanned:0, normalized:0, high:0, medium:0, low:0, excluded:0, unknown:0};
+  return normalizeReportObservations(reportId);
+}
+
 export function persistAiExtraction(
   reportId: string,
   jobId: string,
@@ -3937,9 +3960,11 @@ export function persistAiExtraction(
   const existing = db
     .prepare("SELECT 1 AS found FROM report_extractions WHERE job_id = ?")
     .get(jobId) as { found: number } | undefined;
-  if (existing) return normalizeReportObservations(reportId);
+  if (existing) return normalizePublishedExtraction(reportId, jobId);
+  const comparison = ["original-read-v3","original-read-v4"].includes(result.promptVersion) && !!compareExistingReadings(reportId,jobId);
   const initial = normalizeAiExtraction({
     ...result.fields,
+    ...(["original-read-v3","original-read-v4"].includes(result.promptVersion) ? {observations:preferTableReadings(result.fields.observations)} : {}),
     evidence: result.evidence,
     confidence: result.confidence,
   });
@@ -3985,7 +4010,7 @@ export function persistAiExtraction(
     throw Object.assign(new Error('自动补救后仍未取得可核实结果，请核对原件清晰度或配置可用的视觉增强'), {code:'AI_NO_VERIFIED_OBSERVATIONS'});
   }
   const examinationPagesForOverrides=examinationSourcePages(reportId);
-  if (!fields.medications.length && examinationPagesForOverrides.some(page => {
+  if (!result.promptVersion.startsWith("original-read-") && !fields.medications.length && examinationPagesForOverrides.some(page => {
     const text = page.lines.map(line => line.text).join("\n");
     return hasDispensingMedicationContent(text) && /\d+(?:\.\d+)?\s*(?:mg|g|克|毫克)(?![A-Za-z/／])/i.test(text);
   })) {
@@ -4000,7 +4025,8 @@ export function persistAiExtraction(
       return {...observation,evidence:observation.evidence.map(evidence=>({...evidence,examinationSourceKey:inferred.sourceKey}))};
     }),
   );
-  const unverifiedPreviousObservations = collectUnverifiedPreviousObservations(reportId, fields.observations);
+  const unverifiedPreviousObservations = comparison ? readUnverifiedPreviousObservations(reportId)
+    : collectUnverifiedPreviousObservations(reportId, fields.observations);
   const deterministicDates = deterministicReportDates(reportId);
   const protectedRows = protectedMorphologyRows(reportId);
   const protectedClinical = protectedClinicalFacts(reportId);
@@ -4026,7 +4052,8 @@ export function persistAiExtraction(
     job?.pipelineVersion === "manual-reprocess-v1" ||
     job?.pipelineVersion === "manual-ai-v1" ||
     job?.deduplicationKey.includes(":ai_extract:manual:") === true;
-  const resetFields = replacesGeneratedFields
+  const originalRead = result.promptVersion.startsWith("original-read-");
+  const resetFields = replacesGeneratedFields && !originalRead
     ? reportFieldDefinitions.filter((field) => !isAppend && !manualFieldKeys.has(field.key))
     : [];
   const updates: string[] = [];
@@ -4084,7 +4111,7 @@ export function persistAiExtraction(
   set("orderedAt", "ordered_at", deterministicDates.orderedAt || fields.orderedAt);
   set("sampledAt", "sampled_at", deterministicDates.sampledAt || fields.sampledAt);
   set("receivedAt", "received_at", deterministicDates.receivedAt || fields.receivedAt);
-  set("reviewedAt", "reviewed_at", fields.reviewedAt);
+  set("reviewedAt", "reviewed_at", (originalRead && deterministicDates.reviewedAt) || fields.reviewedAt);
   set("admittedAt", "admitted_at", fields.admittedAt);
   set("dischargedAt", "discharged_at", fields.dischargedAt);
   if (Object.keys(fields.clinicians).length)
@@ -4106,6 +4133,11 @@ export function persistAiExtraction(
   db.exec("BEGIN IMMEDIATE");
   try {
     publicationGuard?.();
+    if (comparison) {
+      // Preserve report dates and metadata as well as the observations that use them.
+      updates.length = 0;
+      values.length = 0;
+    }
     const appendSnapshot = isAppend ? snapshotPublishedRecords(reportId) : null;
     if (resetFields.length) {
       db.prepare(
@@ -4120,10 +4152,10 @@ export function persistAiExtraction(
     db.prepare(
       `UPDATE reports SET ${updates.length ? `${updates.join(", ")}, ` : ""}source_version = source_version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
     ).run(...values, reportId);
-    const examinationAssignments = snapshotExaminationAssignments(reportId, isAppend);
+    const examinationAssignments = comparison ? [] : snapshotExaminationAssignments(reportId, isAppend);
     const examinationCandidates: Array<{id:string;observation:AiObservation}> = [];
-    db.prepare("DELETE FROM observations WHERE report_id = ?").run(reportId);
-    for (const applied of observationsWithOverrides) {
+    if (!comparison) db.prepare("DELETE FROM observations WHERE report_id = ?").run(reportId);
+    for (const applied of comparison ? [] : observationsWithOverrides) {
       const observation = applied.observation;
       const observationId = createId("obs");
       const displayAbnormal = deriveObservationDisplayAbnormal({
@@ -4172,13 +4204,17 @@ export function persistAiExtraction(
         bindObservationFieldOverride(applied.overrideId, observationId);
       }
     }
-    const legacyExaminationIds = restoreExaminationAssignments(reportId, examinationAssignments, isAppend && observationsWithOverrides.length > 0);
-    publishExaminationAssignments(reportId, examinationCandidates, examinationSourcePages(reportId), legacyExaminationIds);
-    /* 血型等成员固有属性随提取结果沉淀到成员档案（仅填空、人工优先） */
-    backfillMemberBloodTypeFromReport(
-      reportId,
-      observationsWithOverrides.map((item) => item.observation),
-    );
+    if (!comparison) {
+      const legacyExaminationIds = restoreExaminationAssignments(reportId, examinationAssignments, isAppend && observationsWithOverrides.length > 0);
+      publishExaminationAssignments(reportId, examinationCandidates, examinationSourcePages(reportId), legacyExaminationIds);
+      /* 血型等成员固有属性随提取结果沉淀到成员档案（仅填空、人工优先） */
+      backfillMemberBloodTypeFromReport(
+        reportId,
+        observationsWithOverrides.map((item) => item.observation),
+      );
+    }
+    // Original reading extracts report fields and indicators only. Keep other domains intact.
+    if (!originalRead) {
     db.prepare(
       `
       DELETE FROM report_diagnoses
@@ -4516,6 +4552,7 @@ export function persistAiExtraction(
         .run(match.id,old.examinationId,old.assignmentSource);
     }
     publishMorphologyExaminationAssignments(reportId,morphologyExaminationCandidates,examinationSourcePages(reportId));
+    }
     db.prepare(
       `
       INSERT INTO report_extractions (
@@ -4536,7 +4573,7 @@ export function persistAiExtraction(
       result.provider,
       result.model,
       result.promptVersion,
-      JSON.stringify({...fields,unverifiedPreviousObservations,recovery:result.recovery}),
+      JSON.stringify({...fields,unverifiedPreviousObservations,recovery:result.recovery,...(comparison?{comparisonOnly:true}:{})}),
       JSON.stringify(normalized.evidence),
       JSON.stringify(normalized.confidence),
       JSON.stringify({
@@ -4563,7 +4600,7 @@ export function persistAiExtraction(
     }
     throw error;
   }
-  const normalization = normalizeReportObservations(reportId);
+  const normalization = normalizePublishedExtraction(reportId, jobId);
   if (isAppend) db.prepare("UPDATE report_page_appends SET state='complete' WHERE report_id=? AND result_version IS NOT NULL AND state IN ('normalizing','ocr_only')").run(reportId);
   return normalization;
 }

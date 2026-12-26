@@ -1,3 +1,5 @@
+import {visualHint} from './reading-fusion';
+import { examinationSourcePages, publishExaminationAssignments } from './report-examination-inference.service';
 import { createUnitIndexReader } from './observation-unit-evidence.service';
 import { listBackupNotifications, updateBackupNotification } from './backup-notifications.service';
 import { acquireBackupOperation, backupOperationActive } from '../utils/backup-state';
@@ -1332,7 +1334,7 @@ export function getReportDetail(
         dictionaryReferenceJson: string | null;
         catalogDefaultUnit: string | null;
       };
-      const evidence = parseJson<Array<{ pageId?: string; manualRegion?: {pageSha256?:string}; pageNumber?: number; quote?: string; confidence?: number; imageOnly?: boolean; nameCorrected?: boolean; ocrLowConfidence?: boolean }> | null>(
+      const evidence = parseJson<Array<{ pageId?: string; manualRegion?: {pageSha256?:string}; pageNumber?: number; quote?: string; confidence?: number; visionRegion?: {sourceLineIds?: string[];candidateId?:string;box?:unknown}; imageOnly?: boolean; nameCorrected?: boolean; ocrLowConfidence?: boolean }> | null>(
         row.evidenceJson,
         null,
       );
@@ -1384,9 +1386,10 @@ export function getReportDetail(
         ? pages.find(page => page.id === firstEvidence.pageId)
         : evidencePageNumber ? pages.find(page => page.pageNumber === evidencePageNumber) : null;
       const tableEvidence = observationTableEvidence(row.evidenceJson);
-      const matchedEvidence = tableEvidence?.rowLineIds.length
+      const visionLineIds = !firstEvidence?.imageOnly ? evidenceLineIds(firstEvidence?.visionRegion?.sourceLineIds) : [];
+      const matchedEvidence = visionLineIds.length ? {rowLineIds:visionLineIds} : tableEvidence?.rowLineIds.length
         ? { rowLineIds: tableEvidence.rowLineIds }
-        : evidencePage && firstEvidence?.quote
+        : evidencePage && firstEvidence?.quote && !firstEvidence.imageOnly
           ? matchQuoteToOcrLines(
               firstEvidence.quote,
               row.itemName,
@@ -1399,6 +1402,7 @@ export function getReportDetail(
               ),
             )
           : null;
+      const hint=firstEvidence?.imageOnly ? visualHint(firstEvidence.visionRegion) : null;
       const storedRegion = sourceRegion(firstEvidence?.manualRegion);
       const regionValid = storedRegion && evidencePage && firstEvidence?.manualRegion?.pageSha256 === pageSourceSpaces.get(evidencePage.id)?.sha256;
       const detailEvidence = evidencePage
@@ -1406,6 +1410,8 @@ export function getReportDetail(
             pageId: evidencePage.id,
             lineIds: matchedEvidence?.rowLineIds || [],
             sourceText: firstEvidence?.quote || "",
+            ...(firstEvidence?.imageOnly ? {imageOnly:true} : {}),
+            ...(hint && !regionValid ? {visualBox:rotateRegionBox(hint.box,(evidencePage.mimeType==='application/pdf'?evidencePage.rotation:0)-hint.rotation)} : {}),
             confidence: null,
             ...(regionValid ? {region:rotateRegionBox(storedRegion.box,(evidencePage.mimeType==='application/pdf' ? evidencePage.rotation : 0)-storedRegion.rotation),
               readingRegion:rotateRegionBox(storedRegion.box,(pageSourceSpaces.get(evidencePage.id)?.readingRotation ?? 0)-storedRegion.rotation)} : {}),
@@ -3931,6 +3937,12 @@ export function updateReportFields(
       userId: user.id,
       fields: changedManualFields,
     });
+    if (input.inheritExaminedAt===true) {
+      const date=dateInput(input.examinedAt);
+      if (!date || db.prepare("SELECT count(*) AS n FROM report_pages WHERE report_id=?").get(reportId)?.n!==1)
+        throw createError({statusCode:400,message:'请先确认单页报告的检查时间'});
+      publishExaminationAssignments(reportId,[],examinationSourcePages(reportId),new Set(),date);
+    }
     db.prepare(
       `
       INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, detail_json)
@@ -4567,7 +4579,7 @@ function inferTrendUnitFromResultText(value: string | null | undefined) {
 }
 
 function firstObservationEvidence(value: string) {
-  const entries = parseJson<Array<{ pageNumber?: unknown; quote?: unknown }>>(
+  const entries = parseJson<Array<{ pageNumber?: unknown; quote?: unknown; imageOnly?: boolean }>>(
     value,
     [],
   );
@@ -4575,7 +4587,7 @@ function firstObservationEvidence(value: string) {
     const pageNumber = Math.max(1, Math.round(Number(entry.pageNumber || 0)));
     const quote =
       typeof entry.quote === "string" ? entry.quote.trim().slice(0, 300) : "";
-    if (pageNumber) return { pageNumber, quote: quote || null };
+    if (pageNumber) return { pageNumber, quote: quote || null, imageOnly: entry.imageOnly === true };
   }
   return null;
 }
@@ -5386,6 +5398,7 @@ export function computeTrendSeries(options: TrendComputationOptions) {
           : reference.text,
       evidencePageNumber: evidence?.pageNumber || null,
       evidenceQuote: evidence?.quote || null,
+      pageOnly: evidence?.imageOnly,
       evidenceTable: observationTableEvidence(row.evidenceJson),
     };
   });
@@ -5442,7 +5455,7 @@ export function computeTrendSeries(options: TrendComputationOptions) {
     }
     const evidencePageNumber =
       row.evidenceTable?.pageNumber || row.evidencePageNumber;
-    if (!evidencePageNumber || !row.evidenceQuote) {
+    if (!evidencePageNumber || !row.evidenceQuote || row.pageOnly) {
       return { rowLineIds: [], resultLineIds: [] };
     }
     const matched =

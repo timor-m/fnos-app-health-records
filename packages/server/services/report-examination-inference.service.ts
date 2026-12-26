@@ -81,7 +81,7 @@ function metadata(text:string) {
 }
 
 /** Prefer row/column dates, then a unique document date, then the confirmed report date. */
-export function inferObservationExamination(observation:AiObservation,pages:ExaminationSourcePage[],reportDate?:string|null):InferredExamination {
+export function inferObservationExamination(observation:AiObservation,pages:ExaminationSourcePage[],reportDate?:string|null, confirmedExamDate?:string|null):InferredExamination {
  const evidencePage=pages.find(page=>page.pageNumber===observation.evidence[0]?.pageNumber);
  const dxa=evidencePage?.dxaMeasurements?.find(fact=>fact.itemName===observation.itemName && fact.numericValue===observation.numericValue && fact.method===observation.method && fact.measurementSite===observation.measurementSite && fact.measurementLaterality===observation.measurementLaterality && fact.evidence[0]?.quote===observation.evidence[0]?.quote);
  if(dxa?.examination?.examinedAt)return {...dxa.examination,sourceKey:digest(['DXA',evidencePage!.id,dxa.examination.examinedAt]),certain:true,risks:[],wholeReportDate:false};
@@ -152,7 +152,15 @@ export function inferObservationExamination(observation:AiObservation,pages:Exam
    } else {
     // The report's already-confirmed date is the final fallback for an undated
     // observation. Explicit row/column dates and local date conflicts above win.
-    const fallback=parseExaminationTime(reportDate);
+    const confirmed=parseExaminationTime(confirmedExamDate);
+    if (confirmed && pages.length===1 && !header.risks.length && !direct.risks.length &&
+        !new RegExp(datePattern+'|入院时|出院时|历史结果|既往检查|上次结果').test(page.lines.map(l=>l.text).join(' '))) {
+      input.examinedAt=confirmed.value;
+      input.timeText='用户确认的本页检查时间';
+      wholeReportDate=true;
+      dateResolved=true;
+    }
+    const fallback=dateResolved || confirmed ? null : parseExaminationTime(reportDate);
     if(fallback){
      input.issuedAt=fallback.value;
      input.timeText=`报告日期：${fallback.value}`;
@@ -217,7 +225,7 @@ export function expandTemporalObservationColumns(observations:AiObservation[],pa
  });
 }
 
-export function publishExaminationAssignments(reportId:string,observations:Array<{id:string;observation:AiObservation}>,pages:ExaminationSourcePage[],legacyIds:Set<string>) {
+export function publishExaminationAssignments(reportId:string,observations:Array<{id:string;observation:AiObservation}>,pages:ExaminationSourcePage[],legacyIds:Set<string>,confirmedExamDate?:string) {
  // No OCR exists in historical/import-only adapters. Their original compatibility path remains explicit.
  if(!pages.length)return;
  const db=getDatabase();
@@ -236,7 +244,8 @@ export function publishExaminationAssignments(reportId:string,observations:Array
   const existing=db.prepare(`SELECT e.id AS examinationId,l.assignment_source,e.confirmation_status FROM observation_examinations l
     JOIN report_examinations e ON e.id=l.examination_id WHERE l.observation_id=?`).get(id);
   if(existing && (existing.assignment_source==='manual' || existing.confirmation_status!=='pending'))continue;
-  const inferred=inferObservationExamination(observation,pages,reportDate),time=resolveExaminationTime(inferred);
+  const inferred=inferObservationExamination(observation,pages,reportDate,confirmedExamDate),time=resolveExaminationTime(inferred);
+  if(confirmedExamDate && inferred.timeText!=='用户确认的本页检查时间')continue;
   // A retry may now have sufficient evidence. Keep manual/confirmed assignments untouched.
   if(existing && !inferred.certain)continue;
   if(existing)db.prepare('DELETE FROM observation_examinations WHERE observation_id=?').run(id);

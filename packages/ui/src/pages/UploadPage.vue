@@ -863,11 +863,15 @@ onActivated(() => {
       <QuickCamera v-if="cameraPicker.cameraOpen.value" staged @close="cameraPicker.close" @confirm="cameraPicker.confirm" />
     </Teleport>
     <div class="page-intro">
-      <div><h2>上传资料</h2><p>保存到 {{ app.selectedMember.value?.displayName || "当前成员" }} 的档案 · 本地自动区分报告与测量照片</p></div>
+      <div><h2>上传资料</h2><p>保存到 {{ app.selectedMember.value?.displayName || "当前成员" }} 的档案，自动识别后可在记录页查看和核对。</p></div>
       <span v-if="items.length" class="count-label">{{ items.length }} 个文件 · {{ formatBytes(totalBytes) }}</span>
     </div>
 
-
+    <div class="upload-content-types" role="group" aria-label="上传内容">
+      <button class="soft-action-button" type="button" aria-pressed="true"><HealthCategoryIcon category="report" :size="20" />报告资料</button>
+      <button class="soft-action-button" type="button" disabled aria-label="影像，暂未开放"><HealthCategoryIcon category="imaging" :size="20" />影像 <small>暂未开放</small></button>
+    </div>
+    <p class="upload-content-hint">影像文件上传暂未开放，检查报告请使用图片或 PDF。</p>
     <p v-if="classifying" role="status">正在本地识别照片类型…</p>
     <p v-if="contextMismatch" class="inline-panel-error upload-context-error" role="alert">当前成员与这个入口的来源成员不一致。请切回原成员继续，或 <button type="button" @click="router.replace('/upload')">清除来源信息，重新上传</button>。</p>
     <div
@@ -879,9 +883,9 @@ onActivated(() => {
       @dragleave.prevent="dragging = false"
       @drop.prevent="drop"
     >
-      <span class="drop-icon"><ImagePlus :size="22" /></span>
-      <div class="drop-copy"><strong>拖放报告或测量照片到这里</strong>
-      <span class="drop-hint">HEIC、JPEG、PNG、WebP 或多页 PDF</span></div>
+      <span class="drop-icon"><ImagePlus :size="30" /></span>
+      <strong>拖放报告或测量照片到这里</strong>
+      <span class="drop-hint">HEIC、JPEG、PNG、WebP 或多页 PDF，<span class="drop-hint-rest">多文件可选择报告组织方式</span></span>
       <div class="drop-actions">
         <label class="primary-button file-button upload-picker">
           <UploadCloud :size="18" /><span>选择文件</span>
@@ -1117,21 +1121,9 @@ onActivated(() => {
 
 <style scoped>
 .change-kind { background:none; color:var(--brand-strong); border:0; padding:4px 0; text-align:left; cursor:pointer; }
-.upload-page { container-type: inline-size; }
-.upload-page .page-intro { min-height: 0; margin-bottom: 12px; }
-.upload-page .drop-zone {
-  min-height: 0;
-  padding: 14px 16px;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 12px;
-}
-.drop-zone .drop-icon { width: 44px; height: 44px; margin: 0; }
-.drop-copy { display: grid; gap: 3px; justify-self: start; font-size: 14px; }
-.drop-zone .drop-actions { margin: 0; gap: 8px; }
-@container (max-width: 720px) {
-  .upload-page .drop-zone { grid-template-columns: 1fr; padding: 12px; gap: 10px; }
-  .drop-zone .drop-icon { display: none; }
-  .drop-copy { justify-self: center; text-align: center; }
-  .drop-zone .drop-actions { max-width: 100%; flex-wrap: wrap; justify-content: center; }
-}
+.upload-content-types { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+.upload-content-types button { gap: 6px; font-size: 14px; }
+.upload-content-types small { font-size: 12px; }
+.upload-content-types button:disabled { opacity: .45; cursor: not-allowed; }
+.upload-content-hint { color: var(--muted); font-size: 12px; line-height: 1.6; margin: 0 0 12px; }
 </style>

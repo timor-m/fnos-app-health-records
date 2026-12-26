@@ -2969,3 +2969,57 @@ test('local OCR prioritizes overall dates regardless of page order and keeps com
   assert.equal(localBasics([['检查时间：2025-01-02 11:10', '检查时间：2025-01-02 15:20']]).examinedAt, '2025-01-02');
   assert.equal(localBasics([['采样时间：2025-01-02', '出生日期：2025-01-01']]).reportIssuedAt, undefined);
 });
+
+test('direct reading queues AI even for an empty OCR result and respects local-only uploads',async()=>{
+ await withDatabase(async()=>{
+  saveAiSettings({enabled:true,baseUrl:'https://example.test/v1',textModel:'text',visionModel:'vision',apiKey:'test-only',originalReadEnabled:true});
+  const worker:WorkerExecutor=async request=>request.action==='thumbnail'
+    ?{ok:true,width:240,height:320,elapsedMs:5}
+    :{ok:true,engine:'test-ocr',modelVersion:'test-v1',lines:[],elapsedMs:6};
+  for (const ocrOnly of [true,false]) {
+    const upload=createUpload(manager,'runner-member',[{originalName:'synthetic.png',data:pngBytes()}],undefined,{ocrOnly});
+    await processNextJob(worker);await processNextJob(worker);
+    const count=getDatabase().prepare("SELECT count(*) AS n FROM processing_jobs WHERE report_id=? AND job_type='ai_extract'").get(upload.reportId);
+    assert.equal(count?.n,ocrOnly?0:1);
+  }
+ });
+});
+
+test('original read uses the configured vision endpoint and preserves saved results on an incomplete retry',async()=>{
+ await withDatabase(async()=>{
+   const {mkdirSync,writeFileSync}=await import('node:fs');
+   saveAiSettings({enabled:true,provider:'custom',baseUrl:'https://synthetic.invalid/v1',
+     textModel:'synthetic-text',visionEnabled:false,visionModel:'synthetic-vision',originalReadEnabled:true,apiKey:'test-only'});
+   const {reportId}=createUpload(manager,'runner-member',[{originalName:'synthetic.png',data:pngBytes()}]);
+   const page=getDatabase().prepare('SELECT id FROM report_pages WHERE report_id=?').get(reportId)!;
+   const cache=join(process.env.STORAGE_DIR!,'previews','vision',reportId);
+   mkdirSync(cache,{recursive:true});
+   writeFileSync(join(cache,page.id+'.r0.jpg'),'synthetic-image');
+   const worker:WorkerExecutor=async request=>request.action==='thumbnail'
+     ?{ok:true,width:240,height:320,elapsedMs:5}
+     :{ok:true,engine:'test-ocr',modelVersion:'test-v1',lines:[],elapsedMs:6};
+   const before=globalThis.fetch;
+   let calls=0;
+   globalThis.fetch=async(url,init)=>{
+     calls++;
+     assert.equal(String(url),'https://synthetic.invalid/v1/chat/completions');
+     const body=JSON.parse(String(init?.body));
+     assert.equal(body.model,'synthetic-vision');
+     assert.equal(body.messages[1].content[1].image_url.url,'data:image/jpeg;base64,'+Buffer.from('synthetic-image').toString('base64'));
+     const content=JSON.stringify({reportType:'lab',title:'合成报告',observations:[{n:'合成项目',r:'12',v:12,q:'合成项目 12'}]});
+     return Response.json({choices:[{message:{content},finish_reason:calls===1?'stop':'length'}]});
+   };
+   try{
+     for(let i=0;i<3;i++)assert.equal(await processNextJob(worker),true);
+     const detail=getReportDetail(manager,reportId);
+     assert.equal(calls,1);
+     assert.equal(detail.observations[0].evidence?.pageId,page.id);
+     assert.equal(detail.observations[0].requiresVisualReview,true);
+     assert.deepEqual(detail.observations[0].evidence?.lineIds,[]);
+     queueManualAiExtraction(manager,reportId);
+     await assert.rejects(processNextJob(worker),/未返回完整结果/);
+     assert.equal(getReportDetail(manager,reportId).observations[0].id,detail.observations[0].id);
+     assert.equal(calls,2);
+   }finally{globalThis.fetch=before;}
+ });
+});

@@ -245,3 +245,75 @@ it("asks for a vision model before a successful text test can be saved", async (
   expect(puts()).toHaveLength(0);
   expect(wrapper.get(".ai-editor-message").text()).toBe("已开启视觉增强，请先填写视觉模型名称");
 });
+
+it("requires separate consent for full-page reading, reuses the vision model and resets on destination change",async()=>{
+  await start();
+  const direct = () => wrapper.get('[aria-label="AI 原件直读"]');
+  const saveMain = () => button("保存配置", ".form-actions button").trigger("click");
+  await direct().setValue(true);
+  expect(mocks.toast).toHaveBeenCalledWith(expect.stringContaining("视觉模型"));
+  expect(mocks.ask).not.toHaveBeenCalled();
+  expect((direct().element as HTMLInputElement).checked).toBe(false);
+  await button("配置视觉模型").trigger("click");
+  await flushPromises();
+  expect(wrapper.findAll('[aria-label="AI 原件直读"]')).toHaveLength(1);
+  await wrapper.get('input[placeholder="填写支持图片输入的模型"]').setValue('synthetic-vision');
+  await editorSave().trigger('click');
+  await flushPromises();
+  expect((direct().element as HTMLInputElement).checked).toBe(false);
+  await direct().setValue(true);
+  const dialog = mocks.ask.mock.calls[0][0];
+  expect(dialog.message).toContain("example.test");
+  expect(dialog.message).toContain("synthetic-vision");
+  expect(dialog.message).toContain("无法自动脱敏");
+  expect(dialog.message).toContain("费用");
+  expect((direct().element as HTMLInputElement).checked).toBe(false);
+  expect(puts()).toHaveLength(1);
+  await direct().setValue(true);
+  mocks.ask.mock.calls[1][0].run();
+  await flushPromises();
+  expect((direct().element as HTMLInputElement).checked).toBe(true);
+  await saveMain();
+  await flushPromises();
+  expect(JSON.parse(puts()[1][1].body).profiles[0]).toMatchObject({originalReadEnabled:true,visionEnabled:false,visionModel:'synthetic-vision'});
+  await edit();
+  expect((direct().element as HTMLInputElement).checked).toBe(true);
+  await wrapper.get('input[placeholder="https://example.test/v1"]').setValue('https://changed.test/v1');
+  await editorSave().trigger('click');
+  await flushPromises();
+  expect((direct().element as HTMLInputElement).checked).toBe(false);
+});
+
+it("shows the report override and clears consent when switching to the default connection", async () => {
+  stored.profiles[0].visionModel = "default-vision";
+  stored.profiles.push({ ...stored.profiles[0], id: "other", visionModel: "other-vision" });
+  Object.assign(stored, {
+    tasks: [{ key: "report_extraction", label: "报告解析", implemented: true }],
+    taskBindings: { report_extraction: { profileId: "other", model: "", inherited: false } }
+  });
+  await start();
+  const direct = wrapper.get('[aria-label="AI 原件直读"]');
+  expect(wrapper.get("#original-read-risk").text()).toContain("other-vision");
+  await direct.setValue(true);
+  const pending = mocks.ask.mock.calls[0][0];
+  wrapper.getComponent('[arialabel="报告解析连接"]').vm.$emit("update:modelValue", "");
+  await flushPromises();
+  expect(wrapper.get("#original-read-risk").text()).toContain("default-vision");
+  expect((direct.element as HTMLInputElement).checked).toBe(false);
+  await direct.setValue(true);
+  pending.run();
+  await flushPromises();
+  expect((direct.element as HTMLInputElement).checked).toBe(false);
+  expect(mocks.ask.mock.calls[1][0].message).toContain("default-vision");
+});
+
+it("explains why AI must be enabled before original reading", async () => {
+  stored.enabled = false;
+  stored.profiles[0].visionModel = "synthetic-vision";
+  await start();
+  await wrapper.get('[aria-label="AI 原件直读"]').setValue(true);
+  expect(wrapper.get(".original-read-warning").text()).toContain("启用 AI 整理");
+  expect(mocks.toast).toHaveBeenCalledWith(expect.stringContaining("启用 AI 整理"));
+  expect(mocks.ask).not.toHaveBeenCalled();
+  expect(puts()).toHaveLength(0);
+});

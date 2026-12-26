@@ -104,3 +104,19 @@ test('validates configuration, administrator and member permissions and rolls ba
     assert.throws(()=>queueAiBatchMaintenance(admin,body),(e:any)=>e.statusCode===409);
   } finally { cleanup(); }
 });
+
+test('batch requires a fresh preview when the original image destination changes',()=>{
+ const {report,cleanup}=setup();
+ try {
+   report();
+   saveAiSettings({originalReadEnabled:true,visionModel:'first-vision'});
+   const preview=previewAiBatchMaintenance(admin,input());
+   assert.match(preview.originalReadTarget || '', /first-vision/);
+   const request={...input(),reportIds:preview.reportIds,requestKey:'synthetic-vision-request'};
+   assert.throws(()=>queueAiBatchMaintenance(admin,request),/重新预览/);
+   saveAiSettings({visionModel:'second-vision',originalReadEnabled:true});
+   assert.throws(()=>queueAiBatchMaintenance(admin,{...request,originalReadTarget:preview.originalReadTarget}),/重新预览/);
+   const updated=previewAiBatchMaintenance(admin,input());
+   assert.equal(queueAiBatchMaintenance(admin,{...request,originalReadTarget:updated.originalReadTarget}).queued,1);
+ } finally { cleanup(); }
+});

@@ -1,3 +1,4 @@
+import { getAiTaskSettings } from './ai-settings.service';
 import {fillLocalBasics,localOcrOnly} from './local-report-basics.service';
 import { backupSnapshotActive } from '../utils/backup-state';
 import { processPageAppendJob } from "./page-append.service";
@@ -27,12 +28,12 @@ import {
 import {
   isAiExtractionConfigured,
   persistAiExtraction,
+  normalizePublishedExtraction,
   requestAiExtraction,
   type AiExecutor,
 } from "./ai-extraction.service";
 import { executeAiExtractionPlan } from "./ai-extraction-orchestrator.service";
 import { rebuildMorphologyTrackingForReport } from "./morphology-finding.service";
-import { normalizeReportObservations } from "./indicator-normalization.service";
 import { listManualReportFieldKeys } from "./report-field-overrides.service";
 import { findLocalDuplicateEvidence, pauseDuplicateIfEligible, getDuplicatePause, recordDuplicateContinue, runDuplicatePostcheck } from "./report-duplicate-precheck.service";
 import {
@@ -535,8 +536,10 @@ function queueAiJobIfReady(reportId: string, sourceJobId?: string) {
       job.jobType !== "ai_extract" &&
       ["queued", "processing"].includes(job.status),
   ).length;
+  const direct = getAiTaskSettings('report_extraction').originalReadEnabled;
+  if (direct && !batchJobs.some(job=>job.jobType==='ocr')) return false;
   const failedLocal = batchJobs.filter(
-    (job) => job.jobType !== "ai_extract" && job.status === "failed",
+    (job) => job.jobType !== "ai_extract" && !(direct && job.jobType==="ocr") && job.status === "failed",
   ).length;
   const completedOcr = batchJobs.filter(
     (job) => job.jobType === "ocr" && job.status === "completed",
@@ -549,8 +552,8 @@ function queueAiJobIfReady(reportId: string, sourceJobId?: string) {
   const completedAi = batchJobs.filter(
     (job) => job.jobType === "ai_extract" && job.status === "completed",
   ).length;
-  if (activeLocal > 0 || failedLocal > 0 || completedOcr < 1) return false;
-  if (reportOcrTextLength(reportId) < 1) return false;
+  if (activeLocal > 0 || failedLocal > 0 || (!direct && completedOcr < 1)) return false;
+  if (!direct && reportOcrTextLength(reportId) < 1) return false;
   if (activeAi > 0) return false;
   const sourceJob = sourceJobId
     ? (db
@@ -926,7 +929,9 @@ function completeJob(job: JobRow, response: WorkerResponse) {
       workerLastHeartbeatElapsedMs: response.workerLastHeartbeatElapsedMs,
     },
   });
-  if (job.jobType === "ocr" && !localOcrOnly(job.reportId)) queueAiJobIfReady(job.reportId, job.id);
+  if ((job.jobType === "ocr" || (job.jobType === "thumbnail" && job.pipelineVersion !== 'image-only-v1' &&
+      getAiTaskSettings('report_extraction').originalReadEnabled)) &&
+      !localOcrOnly(job.reportId)) queueAiJobIfReady(job.reportId, job.id);
 }
 
 function reportHasUsableStructuredResult(reportId: string) {
@@ -975,7 +980,9 @@ export function reconcileReportProcessingStatus(reportId: string) {
   const hasActive = currentJobs.some((job) =>
     ["queued", "processing"].includes(job.status),
   );
-  const hasFailure = currentJobs.some((job) => job.status === "failed");
+  const completedDirect = currentJobs.some(job=>job.jobType==='ai_extract' && job.status==='completed' &&
+    db.prepare("SELECT 1 FROM report_extractions WHERE job_id=? AND prompt_version IN ('original-read-v1','original-read-v2','original-read-v3','original-read-v4')").get(job.id));
+  const hasFailure = currentJobs.some(job=>job.status==='failed' && !(completedDirect && job.jobType==='ocr'));
   const hasCompleted = currentJobs.some((job) => job.status === "completed");
   const allCancelled =
     currentJobs.length > 0 &&
@@ -1341,8 +1348,8 @@ export async function processNextJob(
           },
         });
       } else {
-        const indicatorNormalization = normalizeReportObservations(
-          job.reportId,
+        const indicatorNormalization = normalizePublishedExtraction(
+          job.reportId, job.id,
         );
         getDatabase().prepare("UPDATE report_page_appends SET state='complete' WHERE report_id=? AND result_version IS NOT NULL AND state IN ('normalizing','ocr_only')").run(job.reportId);
         appendJobEvent({
@@ -1405,6 +1412,8 @@ export async function processNextJob(
     cleanupPendingThumbnail();
     if (!isJobStillProcessable(job)) return true;
     failJob(job, error);
+    if (job.jobType==='ocr' && !localOcrOnly(job.reportId) && getAiTaskSettings('report_extraction').originalReadEnabled)
+      queueAiJobIfReady(job.reportId,job.id);
     throw error;
   } finally {
     clearInterval(leaseHeartbeat);
@@ -1573,8 +1582,9 @@ export function queueManualAiExtraction(user: RequestUser, reportId: string) {
     });
 
   const context = loadReportProcessingBatchContext(reportId);
+  const direct = getAiTaskSettings("report_extraction").originalReadEnabled;
   const currentFailedLocal = context.currentBatch?.jobs.some(
-    (job) => job.jobType !== "ai_extract" && job.status === "failed",
+    (job) => job.jobType !== "ai_extract" && !(direct && job.jobType==="ocr") && job.status === "failed",
   );
   if (currentFailedLocal)
     throw createError({
@@ -1590,7 +1600,7 @@ export function queueManualAiExtraction(user: RequestUser, reportId: string) {
   `,
     )
     .get(reportId) as { count: number };
-  if (Number(completedOcr.count) < 1 || reportOcrTextLength(reportId) < 1) {
+  if (!direct && (Number(completedOcr.count) < 1 || reportOcrTextLength(reportId) < 1)) {
     throw createError({
       statusCode: 409,
       statusMessage: "暂无可用于 AI 整理的 OCR 文本",

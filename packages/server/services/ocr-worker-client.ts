@@ -22,6 +22,7 @@ export type WorkerRequest = {
   maxSize?: number;
   quality?: number;
   renderScale?: number;
+  visionBand?: "top" | "bottom";
   pages?: Array<{
     path: string;
     mimeType: string;

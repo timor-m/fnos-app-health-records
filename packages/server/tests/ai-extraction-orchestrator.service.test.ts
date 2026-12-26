@@ -4454,3 +4454,154 @@ test('AI section references survive unit validation and merge, publishing only b
   assert.equal(row.summary.split('第一处首段原文。').length-1,1);
  },p=>p===1?['非标准章节甲','第一处首段原文。','第一处末段原文。']:['非标准章节乙','第二处首段原文。','第二处末段原文。']);
 });
+
+test('original read uses vision alone on all pages, anchors server page IDs and persists without OCR', async()=>{
+ const {saveAiSettings,getAiTaskSettings}=await import('../services/ai-settings.service');
+ const {readOriginalPages}=await import('../services/ai-vision-review.service');
+ await withReport(4,async({jobId,reportId})=>{
+   const db=getDatabase();
+   db.exec('DELETE FROM ocr_results');
+   assert.equal(getAiTaskSettings('report_extraction').originalReadEnabled,false);
+   saveAiSettings({enabled:true,provider:'deepseek',baseUrl:'https://example.test/v1',textModel:'synthetic-text',
+     visionEnabled:false,visionModel:'synthetic-vision',originalReadEnabled:true,apiKey:'test-only'});
+   const settings=getAiTaskSettings('report_extraction');
+   assert.equal(settings.originalReadEnabled,true);
+   assert.equal(settings.visionEnabled,false);
+   let calls=0;
+   const execution=await executeAiExtractionPlan(jobId,reportId,async()=>{throw Error('unexpected text request')},{
+     originalReader:(id,pages,opts)=>readOriginalPages(id,pages,{...opts,
+       loadImage:async()=>({dataUrl:'data:image/jpeg;base64,AA==',bytes:1}),
+       chat:async(config,request)=>{
+         calls++;
+         assert.equal(config.model,'synthetic-vision');
+         assert.ok(JSON.stringify(request.messages).includes('image_url'));
+         const n='合成项目'+calls;
+         return {provider:'test',model:config.model,finishReason:'stop',promptTokens:1,completionTokens:1,elapsedMs:1,reasoningContent:null,
+           content:JSON.stringify({title:'合成报告',observations:[{n,r:'12',v:12,u:'U/L',q:n+' 12 U/L',p:99}]})};
+       }})
+   });
+   assert.equal(calls,4);
+   assert.equal(db.prepare("SELECT count(*) AS n FROM ai_extraction_attempts WHERE job_id=? AND model='synthetic-vision' AND status='completed'").get(jobId)?.n,4);
+   assert.equal(execution.result.fields.observations.length,4);
+   persistAiExtraction(reportId,jobId,execution.result,0);
+   const rows=db.prepare('SELECT evidence_json FROM observations WHERE report_id=? ORDER BY item_name').all(reportId);
+   assert.equal(rows.length,4);
+   rows.forEach((row,index)=>{
+     const [e]=JSON.parse(String(row.evidence_json));
+     assert.equal(e.pageNumber,index+1);assert.equal(e.imageOnly,true);
+     assert.equal(e.pageId,execution.plan.pages[index].pageId);
+   });
+ });
+});
+
+test('direct read reports unresolved conflicts and retains candidates separately from verified rows', async()=>{
+  const {saveAiSettings}=await import('../services/ai-settings.service');
+  const {readOriginalPages}=await import('../services/ai-vision-review.service');
+  await withReport(1,async({jobId,reportId})=>{
+    saveAiSettings({enabled:true,provider:'custom',baseUrl:'https://synthetic.invalid/v1',
+      textModel:'text',visionModel:'vision',apiKey:'test-only',originalReadEnabled:true});
+    const result=await executeAiExtractionPlan(jobId,reportId,async()=>{throw Error('unexpected text request')},{
+      originalReader:(id,pages,opts)=>readOriginalPages(id,pages,{...opts,
+        loadImage:async()=>({dataUrl:'data:image/jpeg;base64,AA==',bytes:1}),
+        chat:async()=>({provider:'test',model:'vision',finishReason:'stop',promptTokens:1,completionTokens:1,elapsedMs:1,reasoningContent:null,
+          content:JSON.stringify({observations:[
+            {n:'合成甲',r:'12',v:12,q:'合成甲 12'},
+            {n:'合成乙',r:'22',v:22,q:'合成乙 122'}
+          ]})})})
+    });
+    assert.equal(result.warningUnits,1);
+    assert.equal(result.unmatchedCandidates,1);
+    assert.equal(result.result.fields.observations.length,1);
+    const db=getDatabase();
+    assert.equal(db.prepare("SELECT count(*) AS n FROM ai_extraction_candidates WHERE status='unresolved' AND job_id=?").get(jobId)?.n,1);
+    const unit=db.prepare('SELECT result_json,matched_count,candidate_count FROM ai_extraction_units WHERE job_id=?').get(jobId)!;
+    assert.equal(unit.candidate_count,2);
+    assert.equal(unit.matched_count,1);
+    assert.equal(JSON.parse(String(unit.result_json)).originalQuality.issues[0].candidate.itemName,'合成乙');
+  },()=>['合成甲 12']);
+});
+
+test('direct read preserves existing observations and proposes differences', async()=>{
+  const {saveAiSettings}=await import('../services/ai-settings.service');
+  const {readOriginalPages}=await import('../services/ai-vision-review.service');
+  await withReport(1,async({jobId,reportId})=>{
+    saveAiSettings({enabled:true,provider:'custom',baseUrl:'https://synthetic.invalid/v1',
+      textModel:'text',visionModel:'vision',apiKey:'test-only',originalReadEnabled:true});
+    const db=getDatabase();
+    db.prepare("INSERT INTO observations(id,report_id,item_name,result_text) VALUES ('stable',?,'合成甲','9')").run(reportId);
+    const result=await executeAiExtractionPlan(jobId,reportId,async()=>{throw Error('unexpected text request')},{
+      originalReader:(id,pages,opts)=>readOriginalPages(id,pages,{...opts,
+        loadImage:async()=>({dataUrl:'data:image/jpeg;base64,AA==',bytes:1}),
+        chat:async()=>({provider:'test',model:'vision',finishReason:'stop',promptTokens:1,completionTokens:1,elapsedMs:1,reasoningContent:null,
+          content:JSON.stringify({observations:[
+            {n:'合成甲',r:'12',v:12,q:'合成甲 12'},
+            {n:'合成乙',r:'22',v:22,q:'合成乙 122'}
+          ]})})})
+    });
+    assert.ok(result.unmatchedCandidates>=2);
+    assert.equal(persistAiExtraction(reportId,jobId,result.result,0).scanned,0);
+    assert.equal(persistAiExtraction(reportId,jobId,result.result,0).scanned,0);
+    const rows=db.prepare("SELECT id,result_text FROM observations WHERE report_id=?").all(reportId);
+    assert.equal(rows.length,1);
+    assert.equal(rows[0].id,'stable');
+    assert.equal(rows[0].result_text,'9');
+  },()=>['合成甲 12']);
+});
+
+test('direct read resumes only failed pages without publishing a partial report',async()=>{
+ const {saveAiSettings}=await import('../services/ai-settings.service');
+ const {readOriginalPages}=await import('../services/ai-vision-review.service');
+ await withReport(3,async({jobId,reportId})=>{
+  const db=getDatabase();
+  db.exec('DELETE FROM ocr_results');
+  saveAiSettings({enabled:true,provider:'custom',baseUrl:'https://synthetic.invalid/v1',textModel:'test',
+    visionModel:'vision',apiKey:'test-only',originalReadEnabled:true});
+  const calls=[0,0,0];
+  const run=()=>executeAiExtractionPlan(jobId,reportId,async()=>{throw Error('unexpected')},{
+   originalReader:(id,pages,opts)=>readOriginalPages(id,pages,{...opts,
+    loadImage:async()=>({dataUrl:'data:image/jpeg;base64,AA==',bytes:1}),
+    chat:async()=>{
+     const n=pages[0].pageNumber;
+     if(++calls[n-1]===1&&n===2)throw Error('timeout');
+     return {provider:'test',model:'vision',finishReason:'stop',promptTokens:1,completionTokens:1,
+       elapsedMs:1,reasoningContent:null,content:JSON.stringify({observations:[{n:'合成项'+n,r:'9',v:9,q:'合成项'+n+' 9'}]})};
+    }})
+  });
+  await assert.rejects(run(),/已完成 2\/3/);
+  assert.deepEqual(calls,[1,1,1]);
+  const {previewOriginalPages}=await import('../services/candidate-review.service');
+  db.exec("INSERT INTO member_permissions(member_id,user_id,permission,granted_by) VALUES('member','owner','manager','owner')");
+  db.prepare("UPDATE processing_jobs SET status='failed' WHERE id=?").run(jobId);
+  const user={id:'owner',displayName:'test',authenticated:true,provider:'development' as const,isGatewayAdmin:false};
+  assert.throws(()=>previewOriginalPages({...user,id:'other'},jobId));
+  const preview=previewOriginalPages(user,jobId);
+  assert.deepEqual(preview.pages.map(p=>p.state),['ready','pending','ready']);
+  assert.equal(preview.pages[2].rows[0].value,'9');
+  db.prepare("UPDATE processing_jobs SET status='processing' WHERE id=?").run(jobId);
+  assert.equal(db.prepare('select count(*) n from report_extractions where report_id=?').get(reportId)?.n,0);
+  const execution=await run();
+  assert.deepEqual(calls,[1,2,1]);
+  assert.equal(execution.result.fields.observations.length,3);
+  db.prepare('update report_pages set rotation=90 where report_id=? and page_number=3').run(reportId);
+  await run();
+  assert.deepEqual(calls,[1,2,2]);
+ });
+});
+
+test('direct page pool reduces pressure on errors and respects timeout ceiling',async()=>{
+ const {runPagePool,pageDeadline}=await import('../services/original-page-pool');
+ let active=0,peak=0;const levels:number[]=[],failed:number[]=[];
+ await runPagePool([0,1,2,3,4,5,6,7],3,async(n,pressure)=>{
+   levels.push(pressure);
+   peak=Math.max(peak,++active);
+   await new Promise(resolve=>setTimeout(resolve,2));
+   active--;
+   if(!n)throw Object.assign(Error('synthetic'),{code:'DIRECT_PAGE_ERROR'});
+ },n=>failed.push(n));
+ assert.deepEqual(failed,[0]);
+ assert.ok(peak<=3&&peak>=2);
+ assert.ok(levels.includes(1));
+ assert.equal(levels.at(-1),0);
+ assert.ok(pageDeadline(600,1,10,0)<pageDeadline(600,30,2000,0));
+ assert.equal(pageDeadline(60,30,2000,3),60000);
+});

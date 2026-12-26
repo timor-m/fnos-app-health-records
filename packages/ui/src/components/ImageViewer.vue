@@ -25,6 +25,7 @@ const props = defineProps<{
   embedded?: boolean;
   startIndex?: number;
   ocrDetail?: OcrPageDetail | null;
+  visualBox?:number[]|null;
   highlightLineIds?: string[];
   accentLineIds?: string[];
   autoLocate?: boolean;
@@ -298,6 +299,10 @@ const ocrAvailable = computed(() => Boolean(props.ocrDetail?.lines?.length));
 // 高亮行（优先结果单元格，其次整行）的并集包围盒，换算成页面坐标系下的
 // 0-1 比例，供“定位到标记”把该行平移缩放到视口中心。
 const highlightBoxFraction = computed(() => {
+  if(props.visualBox && !props.highlightLineIds?.length){
+    const [l,t,r,b]=props.visualBox;
+    return {cx:(l+r)/2,cy:(t+b)/2,width:r-l,height:b-t};
+  }
   const detail = props.ocrDetail;
   if (!detail) return null;
   const ids = new Set([
@@ -515,6 +520,8 @@ onBeforeUnmount(() => {
             @load="onViewerImageLoad"
             @error="onViewerImageError"
           />
+          <div v-if="visualBox" aria-label="视觉估计位置" style="position:absolute;pointer-events:none;border:2px dashed #bf750f;box-sizing:border-box"
+            :style="{left:visualBox[0]*100+'%',top:visualBox[1]*100+'%',width:(visualBox[2]-visualBox[0])*100+'%',height:(visualBox[3]-visualBox[1])*100+'%'}"/>
           <OcrTextOverlay
             v-if="ocrOn && ocrAvailable"
             :image="viewerImgEl"

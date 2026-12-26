@@ -45,3 +45,25 @@ it('shows a clearly labelled reference when historical text cannot be verified',
  const page=mount(ReportCandidateReview,{props:{jobId:'job',reportId:'report',open:true,revision:0,canManage:true,observations:[]},global:{stubs:{Teleport:true}}});
  try{await flushPromises();expect(page.text()).toContain('Synthetic reference row');expect(page.text()).toContain('当前原文参考');expect(page.text()).toContain('这项是否已保存在本报告中');}finally{page.unmount();}
 });
+
+it('pairs only a unique same-page proposal, previews edits and confirms selected decisions explicitly',async()=>{
+ const proposal={itemName:'合成甲',resultText:'3',unit:'U'};
+ const row={...item,pageId:'p',text:null,proposal,visionCandidate:'合成甲 3 U'};
+ mock.request.mockImplementation(async(_path:string,init?:unknown)=>init?{saved:true}:{version:1,items:[row],pending:1,unavailable:0});
+ const page=mount(ReportCandidateReview,{props:{jobId:'job',reportId:'report',open:true,revision:0,canManage:true,
+  observations:[{id:'old',itemName:'合成甲',resultText:'2',unit:'U',evidence:{pageId:'p'}}]},global:{stubs:{Teleport:true,ImageViewer:true}}});
+ try{
+  await flushPromises();
+  expect(page.text()).toContain('合成甲 2 U');
+  expect(page.text()).toContain('合成甲 3 U');
+  const click=(text:string)=>page.findAll('button').find(b=>b.text().includes(text))!.trigger('click');
+  await click('采纳并校对');
+  expect(page.emitted('manual')?.[0][0]).toMatchObject({targetId:'old',proposal});
+  await page.get('input[type="checkbox"]').setValue(true);
+  await click('批量核对');
+  expect(mock.request).toHaveBeenCalledTimes(1);
+  await click('确认保留现有内容');
+  await flushPromises();
+  expect(JSON.parse(mock.request.mock.calls[1][1].body)).toMatchObject({action:'existing',observationId:'old',expectedVersion:1});
+ }finally{page.unmount();}
+});

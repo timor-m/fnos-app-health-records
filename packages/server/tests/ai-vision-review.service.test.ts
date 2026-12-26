@@ -539,3 +539,225 @@ test('single Han names require an exact name/value region, including a glued tab
   assert.deepEqual(accepted.map(item=>item.itemName),['钾','钠']);
   assert.equal(rejected,6);
 });
+
+test('direct reading verifies unique OCR evidence, retains page-only results and rejects conflicting values',async()=>{
+ await withAiSettings(false,async()=>{
+  const {readOriginalPages}=await import('../services/ai-vision-review.service');
+  const line=candidateLine('page',1,1,'合成检查 12 U/L').line;
+  line.sourceLineIds=['row1'];line.box=[10,20,80,30];
+  const page={pageId:'page',pageNumber:1,lines:[line]};
+  const loadImage=async()=>({dataUrl:'data:image/jpeg;base64,AA==',bytes:1});
+  const chat=async()=>chatResponse(JSON.stringify({observations:[
+    {n:'合成检查',q:line.text,r:'12',v:12,u:'U/L'},
+    {n:'合成遗漏',q:'合成遗漏 1.25 U/L',r:'1.25',v:1.25,u:'U/L'},
+    {n:'合成冲突',q:'合成冲突 112 U/L',r:'12',v:12,u:'U/L'},
+    {n:'钾',q:'钾 4.1 mmol/L',r:'4.1',v:4.1,u:'mmol/L'},
+  ]}));
+  await assert.rejects(readOriginalPages('report',[page],{loadImage,chat}),/不可用/);
+  saveAiSettings({originalReadEnabled:true});
+  const [result]=await readOriginalPages('report',[page],{loadImage,chat});
+  assert.equal(result.fields.observations.length,3);
+  assert.equal(result.fields.observations[2].itemName,"钾");
+  assert.deepEqual(result.fields.observations[0].evidence[0].visionRegion?.sourceLineIds,['row1']);
+  assert.equal(result.fields.observations[1].evidence[0].imageOnly,true);
+  const [ambiguous]=await readOriginalPages('report',[{...page,lines:[line,line]}],{loadImage,chat});
+  assert.equal(ambiguous.fields.observations[0].evidence[0].imageOnly,true);
+  await assert.rejects(readOriginalPages('report',[page],{loadImage,chat:async()=>chatResponse('invalid')}),/未返回完整结果/);
+  let calls=0;
+  await assert.rejects(readOriginalPages('report',[page],{loadImage:async()=>{
+    saveAiSettings({originalReadEnabled:false});return loadImage();
+  },chat:async()=>{calls++;return chat();}}),/已停止解析/);
+  assert.equal(calls,0);
+ });
+});
+
+test('direct read rechecks missing rows once and anchors independent readings without exact quote formatting', async () => {
+  await withAiSettings(false, async () => {
+    const {readOriginalPages}=await import('../services/ai-vision-review.service');
+    saveAiSettings({originalReadEnabled:true});
+    const lines=['合成甲','合成乙','合成丙'].map((name,index)=>{
+      const line=candidateLine('page',1,index,name+' | '+(index+1)+' | U').line;
+      line.sourceLineIds=['source'+index];
+      line.localObservations=[{itemName:name,resultText:String(index+1),numericValue:index+1,unit:'U'} as PlannedOcrLine['localObservations'][number]];
+      return line;
+    });
+    const page={pageId:'page',pageNumber:1,lines};
+    let calls=0;
+    const [result]=await readOriginalPages('report',[page],{
+      loadImage:async()=>({dataUrl:'data:image/jpeg;base64,AA==',bytes:1}),
+      chat:async(_config,request)=>{
+        calls++;
+        assert.ok(!JSON.stringify(request.messages).includes('合成乙'));
+        if(calls===2)assert.match(JSON.stringify(request.messages),/第 2、3 个结果行/);
+        return chatResponse(JSON.stringify({sampledAt:'2020-03-01 08:00',receivedAt:'2020-03-01 08:30',reviewedAt:'2020-03-01 10:00',
+          observations:calls===1?[{n:'合成甲',r:'1.0',v:1,q:'合成甲 1.0'},{n:'合成丙',r:'13',v:13,q:'合成丙 13'}]:
+          [{n:'合成乙',r:'2',v:2,q:'合成乙 2'},{n:'合成丙',r:'13',v:13,q:'合成丙 13'}]}));
+      }
+    });
+    assert.equal(calls,2);
+    assert.equal(result.originalQuality?.firstPass,1);
+    assert.equal(result.originalQuality?.issues.length,1);
+    assert.equal(result.originalQuality?.issues[0].reason,'conflict');
+    assert.deepEqual(result.originalQuality?.issues[0].lineIds,['source2']);
+    assert.deepEqual(result.fields.observations.map(item=>item.evidence[0].quote),lines.slice(0,2).map(l=>l.text));
+    assert.equal(result.fields.sampledAt,'2020-03-01 08:00');
+    assert.equal(result.fields.receivedAt,'2020-03-01 08:30');
+    assert.equal(result.fields.reviewedAt,'2020-03-01 10:00');
+    assert.equal(result.fields.examinedAt,null);
+  });
+});
+
+test('direct read preserves bounds, unit scales and ambiguous summaries', async () => {
+  const {sameReading, splitReading, preferTableReadings, summaryPageNumbers, directBudget} = await import('../services/original-reading');
+  const value = (resultText:string,unit:string) => ({resultText,unit,numericValue:null,abnormalFlag:null});
+  assert.equal(sameReading(value('≤2.0','10⁹/l'),value('<=2','10^9/L')),true);
+  assert.equal(sameReading(value('<2','ml'),value('≤2','mL')),false);
+  assert.equal(sameReading(value('2','mg'),value('2','Mg')),false);
+  assert.equal(sameReading(value('2','%'),value('2','L/L')),false);
+  assert.equal(sameReading(value('2-4','U'),value('2','U')),false);
+  assert.equal(splitReading(value('2.5↑','U')).abnormalFlag,'high');
+  assert.equal(splitReading(value('0.465 L/L','L/L')).resultText,'0.465');
+  assert.ok(directBudget(30,1800,true)>=directBudget(2,50,false));
+  type Item = Parameters<typeof preferTableReadings>[0][number];
+  const row = {...value('2','U'),itemName:'合成甲',sectionName:'检验结果',
+    evidence:[{quote:'合成甲',visionRegion:{sourceLineIds:['a']}}]} as unknown as Item;
+  const summary = {...row,sectionName:'摘要'};
+  assert.deepEqual(preferTableReadings([summary,row]),[row]);
+  const pages = summaryPageNumbers([{pageNumber:1,lines:[{text:'异常结果汇总'}]}]);
+  const image = {...row,evidence:[{...row.evidence[0],imageOnly:true,pageNumber:1}]};
+  assert.deepEqual(preferTableReadings([image,row],pages),[row]);
+  assert.equal(preferTableReadings([summary,row,row]).length,3);
+  assert.equal(preferTableReadings([summary,{...row,resultText:'3'}]).length,2);
+});
+
+test('dense direct read uses only two bands and merges the overlap',async()=>{
+  await withAiSettings(false,async()=>{
+    const {readOriginalPages}=await import('../services/ai-vision-review.service');
+    saveAiSettings({originalReadEnabled:true});
+    const lines=Array.from({length:22},(_,i)=>({...candidateLine('page',1,i,'合成甲 1').line,candidateKind:'scalar' as const}));
+    const bands:unknown[]=[];
+    const [page]=await readOriginalPages('report',[{pageId:'page',pageNumber:1,lines}],{
+      loadImage:async(_r,_p,band)=>{bands.push(band);return {dataUrl:'data:image/jpeg;base64,AA==',bytes:1};},
+      chat:async()=>chatResponse(JSON.stringify({observations:[{n:'合成甲',r:'1',v:1,q:'合成甲 1'}]})),
+    });
+    assert.deepEqual(bands,['top','bottom']);
+    assert.equal(page.fields.observations.length,1);
+    assert.equal(page.originalQuality?.split,true);
+  });
+});
+
+test('direct read matches sequential printed indices and highlights only the matching source cells',async()=>{
+ await withAiSettings(false,async()=>{
+  const {readOriginalPages}=await import('../services/ai-vision-review.service');
+  saveAiSettings({originalReadEnabled:true});
+  const names=['合成甲','合成乙','合成丙'];
+  const lines=names.map((n,i)=>{
+   const line=candidateLine('page',1,i,n+' | 2').line;
+   line.sourceLineIds=['left','right'];
+   line.localObservations=[{itemName:(i+1)+'★'+n+'[ALT]',resultText:'2',numericValue:2,unit:'U',
+    sourceMap:{item:{sourceLineIds:['a'+i]},result:{sourceLineIds:['b'+i]}}} as unknown as PlannedOcrLine['localObservations'][number]];
+   return line;
+  });
+  const [out]=await readOriginalPages('report',[{pageId:'page',pageNumber:1,lines}],{
+   loadImage:async()=>({dataUrl:'data:image/jpeg;base64,AA==',bytes:1}),
+   chat:async()=>chatResponse(JSON.stringify({observations:names.map(n=>({n,r:'2',v:2,u:'U',q:n+' 2'}))}))
+  });
+  assert.equal(out.originalQuality?.issues.length,0);
+  assert.deepEqual(out.fields.observations[0].evidence[0].visionRegion?.sourceLineIds,['a0','b0']);
+ });
+});
+
+test('visual coordinates are bounded, crop-relative and never marked as OCR evidence',async()=>{
+ const {modelArea}=await import('../services/reading-fusion');
+ assert.equal(modelArea([-1,2,40,30]),null);
+ assert.equal(modelArea([0,0,1000,1000]),null);
+ assert.equal(modelArea([10,20,900,45],undefined,41),null);
+ assert.deepEqual(modelArea([20,0,800,100],'bottom',90)?.box,[.02,.46,.8,.514]);
+ await withAiSettings(false,async()=>{
+  const {readOriginalPages}=await import('../services/ai-vision-review.service');
+  saveAiSettings({originalReadEnabled:true});
+  let calls=0,images=0;
+  const lines=['目录','检查结果','各项建议及章节页码'.repeat(10)].map((text,i)=>({...candidateLine('page',2,i,text).line,candidateKind:null}));
+  const [data,skipped]=await readOriginalPages('report',[{pageId:'a',pageNumber:1,lines:[]},{pageId:'page',pageNumber:2,lines}],{
+    loadImage:async()=>{images++;return {dataUrl:'data:image/jpeg;base64,AA==',bytes:1};},
+    chat:async()=>{calls++;return chatResponse(JSON.stringify({observations:[{n:'合成甲',r:'1',v:1,q:'合成甲 1',bbox:[20,100,800,150]}]}));}
+  });
+  const e=data.fields.observations[0].evidence[0];
+  assert.equal(e.imageOnly,true);
+  assert.deepEqual(e.visionRegion?.box,[.02,.1,.8,.15]);
+  assert.deepEqual(e.visionRegion?.sourceLineIds,[]);
+  assert.equal(skipped.originalQuality?.skipped,'directory');
+  assert.equal(calls,1);assert.equal(images,1);
+ });
+});
+
+test('fusion requires unique adjacent cells and keeps clinical and ambiguous pages',async()=>withAiSettings(false,async()=>{
+ const {exactCells,localOnlyReason}=await import('../services/reading-fusion');
+ const row=candidateLine('page',2,1,'合成甲 | 3 | 8').line;
+ row.sourceCells=['合成甲','3','8'].map((text,index)=>({text,index,sourceLineIds:[String(index)],box:null}));
+ const item={itemName:'合成甲',resultText:'3',numericValue:3,unit:null,evidence:[{quote:'合成甲 3'}]} as unknown as Parameters<typeof exactCells>[1];
+ assert.deepEqual(exactCells([row],item)?.sourceLineIds,['0','1']);
+ assert.equal(exactCells([row,row],item),null);
+ assert.equal(exactCells([row],{...item,resultText:'8',numericValue:8}),null);
+ assert.equal(localOnlyReason([]),undefined);
+ assert.equal(localOnlyReason([{...row,text:'目录'},{...row,text:'体检建议'.repeat(30)},{...row,text:'检查所见'}]),undefined);
+}));
+
+test('a unique overlapping visual result groups evidence but cannot verify the OCR name',async()=>{
+ const {alignReviewEvidence}=await import('../services/reading-fusion');
+ const line=candidateLine('page',1,1,'合成甲 | 1').line;
+ line.sourceLineIds=['a'];line.box=[5,10,90,15];
+ const issue=()=>({reason:'missing' as const,lineIds:['a'],local:{itemName:'合成甲',resultText:'1',unit:'U'}});
+ const item={itemName:'合成乙',resultText:'1.0',numericValue:1,unit:'U',evidence:[{imageOnly:true,visionRegion:{
+  candidateId:'visual:0',box:[.05,.1,.9,.15],sourceLineIds:[]}}]} as unknown as Parameters<typeof alignReviewEvidence>[1][number];
+ const a=issue();
+ alignReviewEvidence([a],[item],[line],100,100);
+ assert.equal(a.reason,'aligned');
+ assert.equal(item.evidence[0].imageOnly,true);
+ const duplicate=issue();
+ alignReviewEvidence([duplicate],[item,item],[line],100,100);
+ assert.equal(duplicate.reason,'missing');
+ alignReviewEvidence([duplicate],[{...item,unit:'mU'}],[line],100,100);
+ assert.equal(duplicate.reason,'missing');
+});
+
+test('direct read counts HTTP fallbacks, rechecks and bands within the image allowance', async () => {
+  await withAiSettings(false, async () => {
+    const {readOriginalPages} = await import('../services/ai-vision-review.service');
+    saveAiSettings({originalReadEnabled:true});
+    const originalFetch = globalThis.fetch;
+    const loadImage = async () => ({dataUrl:'data:image/jpeg;base64,AA==',bytes:1});
+    const page = {pageId:'page',pageNumber:1,lines:[] as PlannedOcrLine[]};
+    const unsupported = (name:string) => Response.json({error:{message:name+' unsupported'}},{status:400});
+    const incomplete = () => Response.json({choices:[{finish_reason:'stop',message:{
+      content:JSON.stringify({observations:[{n:'合成项目'}]})
+    }}]});
+    const requests:RequestInit[] = [];
+    const responses:Response[] = [];
+    globalThis.fetch = async (_url,init) => {
+      requests.push(init!);
+      return responses.shift() ?? incomplete();
+    };
+    try {
+      responses.push(unsupported('thinking'),unsupported('response_format'));
+      await assert.rejects(readOriginalPages('report',[page],{loadImage}),/原件直读失败/);
+      assert.equal(requests.length,2);
+      assert.ok(requests.every(r=>r.redirect==='error' && String(r.body).includes('image_url')));
+      requests.length=0;
+      responses.push(unsupported('thinking'),incomplete());
+      const [result] = await readOriginalPages('report',[page],{loadImage});
+      assert.equal(requests.length,2);
+      assert.equal(result.originalQuality?.rechecked,false);
+      assert.equal(result.originalQuality?.issues[0].reason,'invalid');
+      requests.length=0;
+      responses.push(incomplete(),unsupported('thinking'));
+      await assert.rejects(readOriginalPages('report',[page],{loadImage}),/原件直读失败/);
+      assert.equal(requests.length,2);
+      requests.length=0;
+      page.lines=Array.from({length:22},(_,i)=>({...candidateLine('page',1,i,'合成甲 1').line,candidateKind:'scalar' as const}));
+      responses.push(unsupported('thinking'));
+      await assert.rejects(readOriginalPages('report',[page],{loadImage}),/原件直读失败/);
+      assert.equal(requests.length,1);
+    } finally { globalThis.fetch=originalFetch; }
+  });
+});

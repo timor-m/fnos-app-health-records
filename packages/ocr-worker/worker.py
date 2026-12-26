@@ -2688,6 +2688,7 @@ def create_thumbnail(
     max_size: int = 480,
     quality: int = 82,
     render_scale: float | None = None,
+    vision_band: str | None = None,
 ) -> dict[str, Any]:
     from PIL import Image
 
@@ -2728,6 +2729,15 @@ def create_thumbnail(
             with suppress(Exception):
                 image.close()
             image = rotated
+        # Overlap protects rows crossing the split. Crop before downsampling.
+        if vision_band is not None:
+            if vision_band not in ("top", "bottom"):
+                raise ValueError("Invalid vision band")
+            top = 0 if vision_band == "top" else int(image.height * 0.46)
+            bottom = image.height if vision_band == "bottom" else max(1, round(image.height * 0.54))
+            band = image.crop((0, top, image.width, bottom))
+            image.close()
+            image = band
         safe_max_size = max(240, min(2400, int(max_size or 480)))
         safe_quality = max(60, min(95, int(quality or 82)))
         image.thumbnail((safe_max_size, safe_max_size), Image.Resampling.LANCZOS)
@@ -2840,6 +2850,7 @@ def run_daemon() -> int:
                     int(request.get("maxSize") or 480),
                     int(request.get("quality") or 82),
                     float(request.get("renderScale") or 0) or None,
+                    request.get("visionBand"),
                 )
             elif action == "ocr":
                 if input_format == "pdf":

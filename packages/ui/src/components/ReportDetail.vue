@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { reviewLabels, unitSourceLabels } from "../../../shared/observation-review";
+import OriginalPagePreview from "./OriginalPagePreview.vue";
 import ReportCandidateReview, {type ReviewCandidate} from "./ReportCandidateReview.vue";
 import ReportIndicatorViewDialog from "./ReportIndicatorViewDialog.vue";
 const indicatorViewCreating=ref(false);
@@ -311,7 +312,7 @@ const pageRefreshAwaitingJobs = ref(false);
 const editForm = ref({
   title: "", reportType: "other", hospitalName: "", hospitalBranch: "", city: "",
   departmentName: "", orderingDepartment: "", performingDepartment: "", reportingDepartment: "",
-  bodyPart: "", reportIssuedAt: "", examinedAt: "", clinicalDiagnosis: "", purpose: "",
+  bodyPart: "", reportIssuedAt: "", examinedAt: "", inheritExaminedAt:false, clinicalDiagnosis: "", purpose: "",
   findings: "", impression: "", summary: "", recommendation: ""
 });
 const reportEditLeave=useUnsavedRecord(()=>editOpen.value?JSON.stringify(editForm.value):'',savingReport);
@@ -386,7 +387,7 @@ const diagnosticRepairLabel = (item: ProcessingDiagnosticReviewItem) =>
 const diagnosticRepairDescription = (item: ProcessingDiagnosticReviewItem) =>
   diagnosticRepairMode(item) === "ocr_ai"
     ? "将基于原件重新识别全部页面，再自动进行 AI 整理。"
-    : "将复用当前 OCR 文本重新进行 AI 整理。";
+    : currentDetail.value?.originalReadEnabled ? "原件直读会向视觉模型发送待识别页面图片，可能包含身份信息并产生额外费用。" : "将复用当前 OCR 文本重新进行 AI 整理。";
 const diagnosticMetrics = computed(() => {
   const diagnostics = processingDiagnostics.value;
   if (!diagnostics) return [];
@@ -549,7 +550,7 @@ const incompleteAiJob = computed(() => !hasRunningJobs.value
 const candidateEditorActive=ref(false);
 const candidateReviewOpen=ref(false),candidateReviewRevision=ref(0),candidatePending=ref<number|null>(null);
 watch(()=>detail.value?.sourceVersion,()=>{candidateReviewRevision.value++;});
-let supplementCandidate:{jobId:string;id:string;previousIds:Set<string>}|null=null;
+let supplementCandidate:{targetId?:string;jobId:string;id:string;previousIds:Set<string>}|null=null;
 watch(()=>incompleteAiJob.value?.id,()=>{candidateReviewOpen.value=false;candidateEditorActive.value=false;candidatePending.value=null;supplementCandidate=null;});
 async function closeCandidateReview(){
  if(candidateEditorActive.value&&!await closeObservationEditor())return;
@@ -558,10 +559,18 @@ async function closeCandidateReview(){
 async function supplementReviewCandidate(item:ReviewCandidate){
  if(!incompleteAiJob.value||!canManageReport.value)return;
  const jobId=incompleteAiJob.value.id;candidateEditorActive.value=true;allObservationsOpen.value=true;
- await openObservationEditor();
+ const target=item.targetId?detail.value?.observations.find(o=>o.id===item.targetId):undefined;
+ if(item.targetId&&!target){candidateEditorActive.value=false;allObservationsOpen.value=false;return;}
+ await openObservationEditor(target);
  if(!observationEditorOpen.value){candidateEditorActive.value=false;allObservationsOpen.value=false;return;}
- supplementCandidate={jobId,id:item.id,previousIds:new Set(detail.value?.observations.map(value=>value.id)||[])};
- if(item.sourceVerified&&item.pageId){observationForm.value.sourcePageId=item.pageId;const index=detail.value?.pages.findIndex(page=>page.id===item.pageId)??-1;if(index>=0)observationSourcePageIndex.value=index;}
+ if(item.proposal&&item.pageId){
+   const {itemName,resultText,unit}=item.proposal;
+   Object.assign(observationForm.value,{itemName,resultText,unit:unit||target?.unit||'',
+     numericValue:/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(resultText)?Number(resultText):null});
+   observationCatalogQuery.value=itemName;
+ }
+ supplementCandidate={jobId,targetId:target?.id,id:item.id,previousIds:new Set(detail.value?.observations.map(value=>value.id)||[])};
+ if((item.sourceVerified||item.proposal)&&item.pageId){observationForm.value.sourcePageId=item.pageId;const index=detail.value?.pages.findIndex(page=>page.id===item.pageId)??-1;if(index>=0)observationSourcePageIndex.value=index;}
 }
 async function feedbackReviewCandidate(item?:ReviewCandidate){
  candidateReviewOpen.value=false;await openReportFeedback();
@@ -582,6 +591,7 @@ const extractionNoticeText = computed(() => {
   return pendingVisual ? `${pendingVisual} 个指标需对照原图核对后进入趋势` : "";
 });
 const aiTriggerState = computed(() => resolveAiTriggerState({
+  originalReadEnabled: currentDetail.value?.originalReadEnabled,
   triggeringAi: triggeringAi.value,
   pageMutationPending: savingPages.value || pageRefreshAwaitingJobs.value,
   jobsLoading: jobsLoading.value,
@@ -603,6 +613,7 @@ const aiEmptyHint = computed(() => {
   if (runningAiJobs.value.length) return "AI 整理任务已在队列中，请稍候；处理进度里可以查看当前状态和详细日志。";
   if (failedAiJobs.value.length) return "AI 整理失败，可在处理进度里查看日志，也可以点击“重新整理”再次尝试。";
   if (completedAiJobs.value.length) return "上次 AI 整理没有得到结构化内容，可点击“重新整理”再试一次。";
+  if (currentDetail.value?.originalReadEnabled) return "原件直读已开启，整理时会向视觉模型发送待识别页面图片。已有指标会保留，新增和差异项需核对。";
   return "已有 OCR 文本后可手动触发 AI 整理；如果提示 AI 未启用，请让管理员先配置模型。";
 });
 
@@ -1153,9 +1164,9 @@ async function saveObservation() {
       ? detail.value?.observations.find(item => item.id === editingObservationId.value)
       : undefined;
     let candidateResolutionFailed=false;
-    if(supplementCandidate&&!editingObservationId.value){
+    if(supplementCandidate&&(!editingObservationId.value||editingObservationId.value===supplementCandidate.targetId)){
       const pending=supplementCandidate;supplementCandidate=null;
-      const added=detail.value?.observations.filter(item=>!pending.previousIds.has(item.id))||[];
+      const added=detail.value?.observations.filter(item=>pending.targetId?item.id===pending.targetId:!pending.previousIds.has(item.id))||[];
       if(added.length===1){
         try{await request(`jobs/${pending.jobId}/candidates/${pending.id}`,{method:'PUT',body:JSON.stringify({action:'supplemented',observationId:added[0].id,expectedVersion:detail.value?.sourceVersion})});}
         catch{candidateResolutionFailed=true;toast.show('指标已保存，请选择已有指标确认核对状态',6000);}
@@ -1497,6 +1508,7 @@ async function openEditReport() {
     bodyPart: current.bodyPart || "",
     reportIssuedAt: toDateTimeLocalValue(current.reportIssuedAt),
     examinedAt: toDateTimeLocalValue(detail.value?.examinedAt),
+    inheritExaminedAt:false,
     clinicalDiagnosis: detail.value?.clinicalDiagnosis || "",
     purpose: detail.value?.purpose || "",
     findings: detail.value?.findings || "",
@@ -1522,7 +1534,7 @@ async function saveReportFields() {
   try {
     if (!await updateDetail(`reports/${encodeURIComponent(props.reportId)}`, {
       method: "PUT",
-      body: JSON.stringify({...editForm.value, expectedSourceVersion:reportEditVersion.value})
+      body: JSON.stringify({...editForm.value, inheritExaminedAt:!!editForm.value.examinedAt && editForm.value.inheritExaminedAt, expectedSourceVersion:reportEditVersion.value})
     })) return;
     editOpen.value = false;reportEditLeave.reset();
     emit("updated");
@@ -1864,7 +1876,7 @@ function requestAiExtraction(closeDiagnosticReview = false) {
   const isRetry = closeDiagnosticReview || aiJobs.value.length > 0 || hasAiContent.value;
   confirmDialog.ask({
     title: isRetry ? "重新 AI 整理" : "开始 AI 整理",
-    message: `确认${isRetry ? "重新" : "开始"}整理「${title}」？\n\n系统会复用当前 OCR 文本生成 AI 整理结果和指标。在新结果完整成功前，当前已保存的报告数据和趋势会继续显示；本次失败也不会覆盖旧结果。已人工校对的字段会保留且不会被 AI 自动覆盖。`,
+    message: `确认${isRetry ? "重新" : "开始"}整理「${title}」？\n\n${currentDetail.value?.originalReadEnabled ? "已开启 AI 原件直读，待识别页面图片将发送至视觉模型。已有指标会保留，新增和差异项需核对。图片可能包含身份信息，并产生额外费用，请确认已获授权。" : "系统会复用当前 OCR 文本生成 AI 整理结果和指标。"}在新结果完整成功前，当前已保存的报告数据和趋势会继续显示；本次失败也不会覆盖旧结果。已人工校对的字段会保留且不会被 AI 自动覆盖。`,
     confirmText: isRetry ? "重新整理" : "开始整理",
     run: () => queueAiExtraction(closeDiagnosticReview)
   });
@@ -2107,7 +2119,7 @@ function requestReportReprocess(closeDiagnosticReview = false) {
   const title = source.value?.title || "当前报告";
   confirmDialog.ask({
     title: "重新识别",
-    message: `确认重新识别「${title}」？\n\n· 按原件重新识别文字，并重新生成 AI 整理和指标\n· 新结果还没全部完成前，现在的报告和趋势照常显示\n· 这次失败，也不会覆盖原来的结果\n· 你手工改过的内容会保留，AI 不会再自动改掉`,
+    message: `确认重新识别「${title}」？\n\n· ${currentDetail.value?.originalReadEnabled ? "重新识别后将向视觉模型发送待识别页面图片，可能包含身份信息并产生额外费用，请确认已获授权" : "按原件重新识别文字，并重新生成 AI 整理和指标"}\n· 新结果还没全部完成前，现在的报告和趋势照常显示\n· 这次失败，也不会覆盖原来的结果\n· 你手工改过的内容会保留，AI 不会再自动改掉`,
     confirmText: "重新识别",
     run: async () => {
       reprocessingReport.value = true;
@@ -3039,6 +3051,7 @@ onActivated(() => {
         </div>
         <strong>{{ progressPercent }}%</strong>
       </div>
+      <OriginalPagePreview v-if="!hasRunningJobs && (detail?.pages.length||0)>1 && currentDetail?.originalReadEnabled && aiJobs[0]?.status==='failed' && aiJobs[0].errorCode==='AI_RECOVERY_INCOMPLETE'" :key="aiJobs[0].id" :job-id="aiJobs[0].id"/>
       <div v-if="incompleteAiJob" class="runtime-warning compact" :class="{'candidate-review-complete':candidatePending===0}" role="status">
         <CircleAlert :size="18" />
         <div><strong>{{ candidatePending===0 ? "本轮待核对内容已处理" : candidatePending===null ? `上次整理有 ${incompleteAiJob.unmatchedCandidates} 项原文未完成匹配` : `有 ${candidatePending} 处原文需要核对` }}</strong><span>未采纳的原文不一定是遗漏指标。请查看来源并逐项处理；历史整理记录会保留。</span></div>
@@ -3301,16 +3314,18 @@ onActivated(() => {
                     :interactive="false"
                   />
                   <div v-if="selectedObservation?.evidence?.pageId === observationSourcePage.id && selectedObservation.evidence.region" class="observation-manual-region" :style="regionStyle(selectedObservation.evidence.region)" aria-label="人工框选来源区域"></div>
+                  <div v-else-if="selectedObservation?.evidence?.pageId === observationSourcePage.id && selectedObservation.evidence.visualBox" class="observation-manual-region" :style="regionStyle(selectedObservation.evidence.visualBox)" style="border:2px dashed #bf750f;pointer-events:none" aria-label="视觉估计位置"></div>
                 </div>
                 </OriginalOrientation>
                 <span>第 {{ observationSourcePage.pageNumber }} 页</span>
                 <small v-if="selectedObservation && !selectedObservation.evidence" class="observation-source-hint">这条指标暂无可定位的原件证据</small>
                 <small v-else-if="ocrDetailLoading" class="observation-source-hint">正在读取证据位置...</small>
+                <small v-else-if="selectedObservation?.evidence?.visualBox">虚线框是视觉模型估计的位置，请核对原图</small>
                 <small v-else-if="selectedObservation && !selectedObservation.evidence?.region && !observationEvidenceLineIds.length" class="observation-source-hint">已定位页面，但暂无可高亮的 OCR 行</small>
               </div>
               <p v-else class="preview-hint">暂无可用原件。</p>
-              <div v-if="selectedObservation?.evidence?.sourceText" class="observation-source-quote">
-                <strong>OCR 证据</strong>
+              <div v-if="selectedObservation?.evidence?.sourceText && selectedObservation.evidence.pageId === observationSourcePage?.id" class="observation-source-quote">
+                <strong>{{ selectedObservation.evidence.imageOnly ? "视觉模型转录 · 请对照原图" : "OCR 证据" }}</strong>
                 <p>{{ selectedObservation.evidence.sourceText }}</p>
               </div>
               <div v-if="detail.pages.length > 1" class="observation-source-nav">
@@ -3320,9 +3335,9 @@ onActivated(() => {
               </div>
             </section>
             <div v-if="observationEditorOpen && editingObservationId && !reviewObservationId" class="observation-edit-shade" aria-hidden="true" @click="closeObservationEditor"></div>
-            <Teleport :to="candidateEditorActive ? `#candidate-editor-${reportId}` : 'body'" :disabled="!isAddingObservation">
-            <div class="observation-editor-host" :class="{ 'observation-add-backdrop': isAddingObservation }" @click.self="isAddingObservation && closeObservationEditor()">
-            <section @keydown="handleObservationAddKeydown" ref="observationEditorPanel" class="observation-edit-panel" :class="{ 'is-open': observationEditorOpen, 'observation-add-modal': isAddingObservation }" :role="isAddingObservation && !candidateEditorActive ? 'dialog' : undefined" :aria-modal="isAddingObservation && !candidateEditorActive ? true : undefined" :aria-label="isAddingObservation ? '补充指标' : undefined">
+            <Teleport :to="candidateEditorActive ? `#candidate-editor-${reportId}` : 'body'" :disabled="!isAddingObservation && !candidateEditorActive">
+            <div class="observation-editor-host" :class="{ 'observation-add-backdrop': isAddingObservation || candidateEditorActive }" @click.self="isAddingObservation && closeObservationEditor()">
+            <section @keydown="handleObservationAddKeydown" ref="observationEditorPanel" class="observation-edit-panel" :class="{ 'is-open': observationEditorOpen, 'observation-add-modal': isAddingObservation || candidateEditorActive }" :role="isAddingObservation && !candidateEditorActive ? 'dialog' : undefined" :aria-modal="isAddingObservation && !candidateEditorActive ? true : undefined" :aria-label="isAddingObservation ? '补充指标' : undefined">
               <span class="sheet-grabber observation-edit-grabber" aria-hidden="true"></span>
               <header>
                 <div><h4>{{ editingObservationId ? "编辑指标" : "补充指标" }}</h4><p v-if="!isAddingObservation">{{ editingObservationId ? "已提取内容已自动带入" : "填写后加入当前报告" }}</p></div>
@@ -3334,7 +3349,7 @@ onActivated(() => {
                 <p>从中间选择指标开始校对</p>
               </div>
               <form v-else class="settings-form observation-editor-form" @submit.prevent="saveObservation">
-                <div v-if="isAddingObservation" class="observation-add-source">
+                <div v-if="isAddingObservation || candidateEditorActive" class="observation-add-source">
                   <SourceRegionPicker v-if="observationFormPage" class="observation-field-wide" :key="observationFormPage.id" v-model="observationForm.sourceRegion" :src="viewerFullUrl(observationFormPage)" :page-key="observationFormPage.id" :display-rotation="savedViewRotation(observationFormPage)" :coordinate-rotation="observationFormPage.mimeType==='application/pdf' ? observationFormPage.rotation : 0" @update:model-value="observationSourceTouched=true" />
                   <div v-else class="observation-source-placeholder">选择来源报告页后可框选原文位置，也可以先填写指标。</div>
                 </div>
@@ -3521,6 +3536,9 @@ onActivated(() => {
                 <label><span>报告类型<em v-if="isManualField('reportType')" class="manual-field-chip">人工校对</em></span><FormSelect v-model="editForm.reportType" :options="typeOptions.filter((option) => option.value !== 'all')" aria-label="报告类型" /></label>
                 <label><span>报告生成时间<em v-if="isManualField('reportIssuedAt')" class="manual-field-chip">人工校对</em></span><DateTimePicker v-model="editForm.reportIssuedAt" show-time aria-label="报告生成时间" /></label>
                 <label><span>检查时间<em v-if="isManualField('examinedAt')" class="manual-field-chip">人工校对</em></span><DateTimePicker v-model="editForm.examinedAt" show-time aria-label="检查时间" /></label>
+                <label v-if="detail?.pages.length===1 && editForm.examinedAt && detail.observations.some(o=>o.examinationTimeStatus==='pending')">
+                  <input type="checkbox" v-model="editForm.inheritExaminedAt" />确认本页同次检查，将此时间用于无日期且无冲突的待核对指标
+                </label>
                 <label><span>医院<em v-if="isManualField('hospitalName')" class="manual-field-chip">人工校对</em></span><input v-model="editForm.hospitalName" /></label>
                 <label><span>院区/分院<em v-if="isManualField('hospitalBranch')" class="manual-field-chip">人工校对</em></span><input v-model="editForm.hospitalBranch" /></label>
                 <label><span>城市<em v-if="isManualField('city')" class="manual-field-chip">人工校对</em></span><input v-model="editForm.city" /></label>

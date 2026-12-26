@@ -1,3 +1,5 @@
+import {runPagePool} from './original-page-pool';
+import { preferTableReadings, compareExistingReadings, summaryPageNumbers } from "./original-reading";
 import { restoreOriginalNarrativeSections, originalNarrativeFields, originalNarrativeFieldsFromSections, type NarrativeOcrPage } from './report-original-narrative';
 import {parseCardiacUltrasoundPage} from './cardiac-ultrasound-parser';
 import { parseDxaPage } from './bone-density-parser';
@@ -23,6 +25,7 @@ import {
 import { getAiTaskSettings } from "./ai-settings.service";
 import { aiUpstreamFailureKinds } from "./ai-runtime.service";
 import {
+  readOriginalPages,
   runVisionReview,
   type AiVisionReviewExecutor,
 } from "./ai-vision-review.service";
@@ -84,6 +87,7 @@ type ExecuteOptions = {
   shouldContinue?: () => boolean;
   /* 视觉复核执行器，默认 runVisionReview；测试可注入桩。 */
   visionReview?: AiVisionReviewExecutor;
+  originalReader?: typeof readOriginalPages;
 };
 
 function configuredConcurrency() {
@@ -156,7 +160,7 @@ function configuredProvider() {
   } catch {
     provider = null;
   }
-  return { provider, model: settings.model || null };
+  return { provider, model: (settings.originalReadEnabled ? settings.visionModel : settings.model) || null };
 }
 
 function syncUnitRoute(
@@ -3986,6 +3990,115 @@ export async function executeAiExtractionPlan(
   options: ExecuteOptions = {},
 ) {
   const plan = buildAiExtractionPlan(reportId);
+  const settings = getAiTaskSettings('report_extraction');
+  if (settings.enabled && settings.originalReadEnabled) {
+    // Do not automatically resubmit all images (and incur charges) after an incomplete read.
+    const units = syncPlanUnits(jobId,reportId,plan);
+    const db = getDatabase();
+    const pages:AiExtractionResult[]=[];
+    const compare=compareExistingReadings(reportId,jobId);
+    const startSettings=getAiTaskSettings('report_extraction',true);
+    let stopped=false,unmatchedCandidates=0,warningUnits=0;
+    const allowed=()=>!stopped && (!options.shouldContinue || options.shouldContinue()) &&
+      JSON.stringify(startSettings)===JSON.stringify(getAiTaskSettings('report_extraction',true));
+    const pending=plan.pages.filter((page,index)=>{
+      const row=units.get(plan.units[index].unitKey)!;
+      const cached=parseStoredResult(row);
+      if(cached?.promptVersion!=='original-read-v4'||!cached.originalQuality || !Array.isArray(cached.fields?.observations) ||
+        !Array.isArray(cached.originalQuality.issues) ||
+        (cached.originalQuality.issues.length && !cached.fields.observations.length))return true;
+      pages[index]=cached;
+      return false;
+    });
+    const failed:number[]=[];
+    let lastFailure="整页指标未通过原件校验";
+    try{
+      await runPagePool(pending,configuredConcurrency(),async(page,pressure)=>{
+        const index=page.pageNumber-1;
+        const current=units.get(plan.units[index].unitKey)!;
+        if(!allowed())throw Object.assign(new Error('任务或连接已变更'),{code:'AI_TASK_CANCELLED'});
+        startUnit(current);
+        try{
+          const [result]=await (options.originalReader??readOriginalPages)(reportId,[page],{
+            ...options,pressure,totalPages:plan.pages.length,shouldContinue:allowed
+          });
+          if(!allowed())throw Object.assign(new Error('任务或连接已变更'),{code:'AI_TASK_CANCELLED'});
+          if(!result.originalQuality?.skipped)recordAttempt(current,jobId,reportId,'main',0,result);
+          completeUnit(current,result);
+          if(result.originalQuality?.issues.length && !result.fields.observations.length){
+            failUnit(current,new Error('整页指标未通过原件校验'));
+            failed.push(page.pageNumber);
+            return;
+          }
+          pages[index]=result;
+        }catch(error){
+          if((error as {code?:string}).code!=='DIRECT_PAGE_ERROR')stopped=true;
+          recordAttempt(current,jobId,reportId,'main',0,null,error);
+          failUnit(current,error);
+          throw error;
+        }
+      },(page,error)=>{
+        failed.push(page.pageNumber);
+        if(error instanceof Error)lastFailure=error.message;
+      });
+    }catch(error){
+      if((error as {code?:string}).code==='AI_TASK_CANCELLED')throw error;
+      throw Object.assign(new Error('原件直读已停止，请检查连接后重试'),{code:'AI_RECOVERY_INCOMPLETE'});
+    }
+    if(failed.length){
+      if(plan.pages.length===1)throw Object.assign(new Error(lastFailure),{code:'AI_RECOVERY_INCOMPLETE'});
+      throw Object.assign(new Error(`已完成 ${plan.pages.length-failed.length}/${plan.pages.length} 页，第 ${failed.sort((a,b)=>a-b).join('、')} 页未完成。可预览已完成页，重试时复用未变更的结果。`),{code:'AI_RECOVERY_INCOMPLETE'});
+    }
+    db.prepare("DELETE FROM ai_extraction_candidates WHERE job_id=?").run(jobId);
+    for(const [index,pageResult] of pages.entries()){
+        const current=units.get(plan.units[index].unitKey)!;
+        const activePage=index+1;
+        const proposals=compare?.(pageResult.fields.observations)||[];
+        const quality=pageResult.originalQuality;
+        if(quality){
+          quality.issues=quality.issues.filter(issue=>issue.reason!=='proposal');
+          const grouped=quality.issues.filter(issue=>issue.reason==='aligned');
+          quality.issues.push(...proposals.filter(p=>!p.area || !grouped.some(i=>i.area===p.area)));
+        }
+        completeUnit(current,pageResult);
+        const issues = pageResult.originalQuality?.issues || [];
+        const matched = pageResult.fields.observations.length - proposals.length;
+        db.prepare("UPDATE ai_extraction_units SET candidate_count=?,matched_count=? WHERE id=?")
+          .run(matched+issues.length,matched,current.id);
+        if (issues.length) {
+          unmatchedCandidates += issues.length;
+          warningUnits++;
+          db.prepare("UPDATE ai_extraction_units SET status='warning',error_code='AI_UNMATCHED_CANDIDATES',error_message=? WHERE id=?")
+            .run(`原件复核后仍有 ${issues.length} 项待核对`,current.id);
+          const source = db.prepare(`SELECT o.lines_json AS lines FROM ocr_results o JOIN report_pages p ON p.id=o.page_id
+            JOIN processing_jobs j ON j.id=o.job_id AND j.status='completed'
+            WHERE p.report_id=? AND p.page_number=? ORDER BY o.created_at DESC,o.id DESC LIMIT 1`).get(reportId,activePage);
+          let rawLines: {id:string;text:string}[] = [];
+          try {
+            const parsed = JSON.parse(String(source?.lines || "[]"));
+            if (Array.isArray(parsed)) rawLines = parsed.filter(line => typeof line?.text === "string");
+          } catch { /* Invalid OCR cannot establish a source hash. */ }
+          const insert = db.prepare(`INSERT INTO ai_extraction_candidates
+            (id, job_id, unit_id, report_id, candidate_key, source_hash, page_number, source_line_ids_json,
+             kind, dictionary_keys_json, status, reason) VALUES (?,?,?,?,?,?,?,?,'scalar','[]','unresolved',?)`);
+          issues.forEach((issue,index) => {
+            const text = rawLines.filter(line=>issue.lineIds.includes(String(line.id))).map(line=>line.text).join("\n");
+            insert.run(createId("aicandidate"), jobId,current!.id,reportId,`direct:${activePage}:${index}`,
+              createHash("sha256").update(text).digest("hex"), activePage, JSON.stringify(issue.lineIds),`direct_${issue.reason}`);
+          });
+        }
+    }
+    options.onEvent?.({type:'vision_review_completed',message:`原件直读完成，共 ${pages.length} 页，复用 ${pages.length-pending.length} 页`,
+      detail:{reviewedPages:pages.length,reusedPages:pages.length-pending.length}});
+    const result = mergeAiExtractionResults(pages);
+    result.promptVersion = 'original-read-v4';
+    result.fields.observations = preferTableReadings(result.fields.observations, summaryPageNumbers(plan.pages));
+    if (!result.fields.observations.length && !result.fields.findings && !result.fields.impression && !result.fields.summary)
+      throw Object.assign(new Error('原件直读未识别到可核对的结果，已保留原有数据'),{code:'AI_NO_VERIFIED_OBSERVATIONS'});
+    result.visionCoverage = {reviewedPages:plan.pages.filter((_,i)=>!pages[i].originalQuality?.skipped).map(page=>page.pageNumber),unreviewedPages:plan.pages.filter((_,i)=>pages[i].originalQuality?.skipped).map(page=>page.pageNumber)};
+    return {plan,result,inputCharacters:0,unmatchedCandidates,
+      tableSerialGapPages:detectTableSerialGapPages(plan),layoutWarnings:finalLayoutWarnings(plan,result),warningUnits};
+  }
   // Only a wholly recognized DXA report can use the deterministic path; mixed or
   // uncertain documents retain the existing extraction flow without losing pages.
   const sourcePages = getDatabase().prepare(`SELECT p.page_number AS pageNumber,

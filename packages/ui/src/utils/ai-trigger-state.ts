@@ -10,6 +10,7 @@ export type AiTriggerState = {
 
 export type AiTriggerStateInput = {
   triggeringAi: boolean;
+  originalReadEnabled?: boolean;
   pageMutationPending?: boolean;
   jobsLoading: boolean;
   reportStatus?: string | null;
@@ -59,10 +60,10 @@ export function resolveAiTriggerState(input: AiTriggerStateInput): AiTriggerStat
     return { disabled: true, loading: true, label: jobsLoading ? "读取状态" : "识别处理中" };
   }
 
-  if (localJobs.some((job) => job.status === "failed")) {
+  if (localJobs.some((job) => job.status === "failed" && !(input.originalReadEnabled && job.jobType === "ocr"))) {
     return { disabled: true, loading: false, label: "请先重试 OCR" };
   }
-  if (hasEmptyCompletedOcr(jobs)) {
+  if (!input.originalReadEnabled && hasEmptyCompletedOcr(jobs)) {
     return { disabled: true, loading: false, label: "暂无 OCR 内容" };
   }
 

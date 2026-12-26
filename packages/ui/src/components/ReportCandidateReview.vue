@@ -7,8 +7,8 @@ import {useToast} from '../composables/useToast';
 import ImageViewer from './ImageViewer.vue';
 import type {OcrPageDetail} from '../types/api';
 import FormSelect from './FormSelect.vue';
-export type ReviewCandidate={id:string;pageId:string|null;pageNumber:number;sourceVerified?:boolean;referenceText?:string|null;sourceLineIds?:string[];sourceOcr?:OcrPageDetail|null;text:string|null;kind:string;reason:string;resolution:string|null};
-const props=defineProps<{jobId:string;reportId:string;open:boolean;revision:number;canManage:boolean;editing?:boolean;observations:{id:string;itemName:string;resultText?:string;unit?:string|null}[]}>();
+export type ReviewCandidate={visualBox?:number[]|null;localReading?:string|null;proposal?:{itemName:string;resultText:string;unit:string|null}|null;targetId?:string;visionCandidate?:string|null;id:string;pageId:string|null;pageNumber:number;sourceVerified?:boolean;referenceText?:string|null;sourceLineIds?:string[];sourceOcr?:OcrPageDetail|null;text:string|null;kind:string;reason:string;resolution:string|null};
+const props=defineProps<{jobId:string;reportId:string;open:boolean;revision:number;canManage:boolean;editing?:boolean;observations:{evidence?:{pageId?:string|null}|null;id:string;itemName:string;resultText?:string;unit?:string|null}[]}>();
 const emit=defineEmits<{close:[];cancelEdit:[];pending:[count:number];manual:[item:ReviewCandidate];feedback:[item?:ReviewCandidate]}>();
 const panel=ref<HTMLElement|null>(null),items=ref<ReviewCandidate[]>([]),version=ref(0),unavailable=ref(0),error=ref(''),busy=ref(false),loading=ref(false);
 const activeId=ref(''),choice=ref<'existing'|'supplement'|'not_indicator'|''>(''),query=ref(''),selectedId=ref(''),more=ref(false);
@@ -23,7 +23,35 @@ const index=computed(()=>pending.value.findIndex(item=>item.id===activeId.value)
 const options=computed(()=>props.observations.filter(item=>item.itemName.toLocaleLowerCase().includes(query.value.trim().toLocaleLowerCase())).map(item=>({value:item.id,label:[item.itemName,item.resultText,item.unit].filter(Boolean).join(' · ')})));
 const sourcePages=computed(()=>current.value?.pageId?[{key:current.value.pageId,label:`第 ${current.value.pageNumber} 页`,fullUrl:apiUrl(`reports/${props.reportId}/pages/${current.value.pageId}/preview`)}]:[]);
 const hasSourceMarker=computed(()=>Boolean(current.value?.sourceOcr?.coordWidth&&current.value?.sourceOcr?.coordHeight&&current.value.sourceOcr.lines.some(line=>current.value?.sourceLineIds?.includes(line.id)&&line.box?.length===4)));
-const identifiable=computed(()=>Boolean(current.value?.text||current.value?.referenceText));
+const identifiable=computed(()=>Boolean(current.value?.text||current.value?.referenceText||current.value?.proposal&&current.value.pageId));
+const selected=ref<string[]>([]);
+const reviewing=ref(false);
+function existing(item:ReviewCandidate){
+ const rows=props.observations.filter(o=>o.itemName===item.proposal?.itemName);
+ return rows.length===1 && rows[0].evidence?.pageId===item.pageId && item.pageId ? rows[0] : null;
+}
+const previous=computed(()=>current.value && existing(current.value));
+const picked=computed(()=>pending.value.filter(item=>selected.value.includes(item.id)));
+watch(()=>[props.jobId,props.revision,props.open],()=>{selected.value=[];reviewing.value=false;});
+async function keepSelected(){
+ if(!props.canManage||busy.value||!picked.value.length)return;
+ const job=props.jobId, expectedVersion=version.value;
+ busy.value=true;
+ let count=0;
+ try{
+  for(const item of picked.value){
+   if(disposed||props.jobId!==job||!props.open||version.value!==expectedVersion)break;
+   const saved=existing(item);
+   await request(`jobs/${job}/candidates/${item.id}`,{method:'PUT',body:JSON.stringify({
+    action:saved?'existing':'not_indicator',observationId:saved?.id,expectedVersion
+   })});
+   count++;
+   selected.value=selected.value.filter(id=>id!==item.id);
+  }
+  if(!disposed){await load();toast.show(`已处理 ${count} 项，保留当前档案内容`);}
+ }catch{if(!disposed){await load();error.value=`已处理 ${count} 项，其余项目请重新核对`;}}
+ finally{reviewing.value=false;busy.value=false;}
+}
 const editorTarget=computed(()=>`candidate-editor-${props.reportId}`);
 watch(query,()=>{selectedId.value='';},{flush:'sync'});
 watch(activeId,()=>{choice.value='';query.value='';selectedId.value='';more.value=false;error.value='';});
@@ -59,9 +87,21 @@ onBeforeUnmount(()=>{disposed=true;sequence++;});
   <div v-if="error" class="candidate-review-error" role="alert">{{error}} <button class="sharing-text-button" :disabled="busy||loading" @click="load">重试</button></div>
   <div v-if="loading&&!items.length" class="candidate-review-empty" role="status">正在读取…</div>
   <div v-if="!editing&&current" class="candidate-review-content" :class="{'is-source-missing':!sourcePages.length}">
-   <section class="candidate-review-source" aria-label="原件对照"><ImageViewer v-if="sourcePages.length" :key="current.id" :pages="sourcePages" :ocr-detail="current.sourceOcr" :highlight-line-ids="current.sourceLineIds" auto-locate embedded @close="emit('close')"/><p v-else class="candidate-review-empty">原件暂不可定位</p></section>
+   <section class="candidate-review-source" aria-label="原件对照"><ImageViewer v-if="sourcePages.length" :key="current.id" :pages="sourcePages" :visual-box="current.visualBox" :ocr-detail="current.sourceOcr" :highlight-line-ids="current.sourceLineIds" auto-locate embedded @close="emit('close')"/><p v-else class="candidate-review-empty">原件暂不可定位</p></section>
    <section class="candidate-review-decision">
-    <div class="candidate-review-excerpt"><span>第 {{current.pageNumber}} 页 · 当前待核对内容</span><h4>{{identifiable?'请核对这段原文':'这条记录没有保留具体原文'}}</h4><blockquote v-if="identifiable" class="candidate-review-quote">{{current.text||current.referenceText}}</blockquote><p v-else>无法确定具体是哪一项，请反馈此问题，不必猜测或补录。</p><small v-if="identifiable&&!current.sourceVerified">{{hasSourceMarker ? "当前原文参考，请对照原件高亮处。" : "当前原文参考，请对照本页原件。"}}</small><p v-if="identifiable" class="candidate-review-task">这项是否已保存在本报告中？</p></div>
+    <div class="candidate-review-excerpt"><span>第 {{current.pageNumber}} 页 · 当前待核对内容</span><p v-if="current.localReading">本地 OCR · {{current.localReading}}</p>
+    <small v-if="current.visualBox">虚线框为 AI 估计位置，请核对原件</small>
+    <div v-if="current.proposal" class="reading-diff">
+      <div><small>当前记录</small><strong>{{previous?[previous.itemName,previous.resultText,previous.unit].filter(Boolean).join(' '):'没有唯一对应项'}}</strong></div>
+      <div><small>AI 建议 · 未核实</small><strong>{{current.visionCandidate}}</strong></div>
+      <button v-if="canManage&&!current.resolution&&current.pageId" type="button" class="soft-action-button" :disabled="busy" @click="emit('manual',{...current,targetId:previous?.id})">{{previous?'采纳并校对':'填写为新指标'}}</button>
+      <label v-if="canManage&&!current.resolution"><input v-model="selected" type="checkbox" :value="current.id" :disabled="busy||reviewing"/>选入批量处理</label>
+      <template v-if="picked.length&&canManage">
+       <button type="button" class="soft-action-button" :disabled="busy" @click="reviewing=!reviewing">{{reviewing?'取消':'批量核对'}}（{{picked.length}}）</button>
+       <div v-if="reviewing"><p v-for="entry in picked" :key="entry.id">第 {{entry.pageNumber}} 页 · {{entry.visionCandidate}} · {{existing(entry)?'保留已有':'忽略'}}</p>
+        <button type="button" class="primary-button" :disabled="busy" @click="keepSelected">确认保留现有内容并忽略所选建议</button></div>
+      </template>
+    </div><p v-else-if="current.visionCandidate">视觉候选（未核实） · {{ current.visionCandidate }}</p><p v-if="current.visionCandidate">{{ current.reason }}</p><h4>{{current.proposal&&!current.text&&!current.referenceText?'请直接核对左侧原件':identifiable?'请核对这段原文':'这条记录没有保留具体原文'}}</h4><blockquote v-if="identifiable&&(current.text||current.referenceText)" class="candidate-review-quote">{{current.text||current.referenceText}}</blockquote><p v-else-if="!identifiable">无法确定具体是哪一项，请反馈此问题，不必猜测或补录。</p><small v-if="identifiable&&!current.sourceVerified">{{hasSourceMarker ? "当前原文参考，请对照原件高亮处。" : "当前原文参考，请对照本页原件。"}}</small><p v-if="identifiable" class="candidate-review-task">这项是否已保存在本报告中？</p></div>
     <template v-if="canManage&&!current.resolution&&identifiable">
      <div class="candidate-review-choices" role="group" aria-label="选择处理方式">
       <strong class="candidate-review-choice-heading">请选择处理方式</strong>
@@ -103,4 +143,12 @@ onBeforeUnmount(()=>{disposed=true;sequence++;});
 .candidate-review-choice-icon{display:grid;place-items:center;flex:0 0 24px;width:24px;height:24px;border-radius:6px;background:var(--brand-softer);color:var(--brand-strong)}
 .candidate-review-choice-indicator{position:absolute;top:5px;right:5px;display:grid;place-items:center;width:16px;height:16px;border:1px solid transparent;border-radius:50%;background:transparent}
 [aria-pressed=true]>.candidate-review-choice-indicator{background:var(--brand);border-color:var(--brand);color:var(--surface)}
+</style>
+
+<style scoped>
+.reading-diff{display:grid;gap:10px;margin:12px 0;overflow-wrap:anywhere}
+.reading-diff>div{display:grid;gap:5px;border-left:3px solid currentColor;padding:6px 12px}
+.reading-diff>div:nth-child(2){border-color:var(--primary,#16836d);background:rgba(22,131,109,.07)}
+.reading-diff label{display:flex;align-items:center;gap:8px;font-size:14px}
+.reading-diff button{white-space:normal;height:auto;min-height:36px}
 </style>

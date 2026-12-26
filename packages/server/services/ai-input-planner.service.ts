@@ -7388,7 +7388,7 @@ export function planRebuiltOcrPages(
   reportId: string,
   pages: RebuiltOcrPage[],
   extractionDepth: AiExtractionDepth = "detailed",
-  options: { maxOutputTokens?: number } = {},
+  options: { maxOutputTokens?: number; originalRead?: boolean; pageKeys?:string[] } = {},
 ): AiExtractionPlan {
   let previousMedicationPage: number | null = null;
   pages = pages.map(page => {
@@ -7438,7 +7438,7 @@ export function planRebuiltOcrPages(
   }
   flushPending();
 
-  if (!baseUnits.length) {
+  if (!baseUnits.length && !options.originalRead) {
     throw Object.assign(new Error("报告没有可用于 AI 整理的文字"), {
       code: "EMPTY_REPORT_TEXT",
     });
@@ -7495,7 +7495,11 @@ export function planRebuiltOcrPages(
     extractionDepth === "overview" && mergedOverviewUnit
       ? []
       : packMorphologyUnits(baseUnits, pages);
-  const units = mergedOverviewUnit
+  const units = options.originalRead ? pages.map(page=>{
+    const inputHash=sha256(JSON.stringify(['original-read-v5',page.pageId,page.pageNumber,options.pageKeys?.[page.pageNumber-1],page.lines]));
+    return {...unitFromPages([page]),unitKey:'unit_'+inputHash.slice(0,24),inputHash,
+      allowDocumentFields:true,text:'',characterCount:0,candidateFacts:[],candidateRowCount:0};
+  }) : mergedOverviewUnit
     ? [mergedOverviewUnit, ...narrativeUnits]
     : [documentUnit!, ...scalarUnits, ...narrativeUnits, ...morphologyUnits];
   const localFactsHash = sha256(
@@ -7565,7 +7569,7 @@ export function buildAiExtractionPlan(reportId: string) {
       `
     SELECT p.id AS pageId, p.page_number AS pageNumber, p.mime_type AS mimeType,
       p.storage_path AS storagePath, p.source_page_number AS sourcePageNumber,
-      p.source_page_count AS sourcePageCount,
+      p.source_page_count AS sourcePageCount,p.rotation,p.sha256,(SELECT source_version FROM reports WHERE id=p.report_id) AS sourceVersion,
       (
         SELECT o.lines_json FROM ocr_results o
         WHERE o.page_id = p.id
@@ -7578,7 +7582,7 @@ export function buildAiExtractionPlan(reportId: string) {
   `,
     )
     .all(reportId) as Array<{
-    pageId: string;
+    pageId: string; rotation:number; sha256:string; sourceVersion:number;
     pageNumber: number;
     mimeType: string;
     storagePath: string;
@@ -7635,7 +7639,9 @@ export function buildAiExtractionPlan(reportId: string) {
   const missingOcrPages = rows
     .filter((row) => row.linesJson === null)
     .map((row) => row.pageNumber);
-  if (missingOcrPages.length) {
+  const settings = getAiTaskSettings("report_extraction");
+  const originalRead = settings.enabled && settings.originalReadEnabled;
+  if (missingOcrPages.length && !originalRead) {
     throw Object.assign(
       new Error(
         `OCR 页面结果不完整：第 ${missingOcrPages.join("、")} 页尚未完成`,
@@ -7672,9 +7678,10 @@ export function buildAiExtractionPlan(reportId: string) {
     {
       /* 规划阶段感知当前模型的输出能力：单元按预算打包，
          避免“规划合法但请求必截断”的错配 */
-      maxOutputTokens: resolveAiMaxOutputTokens(
-        getAiTaskSettings("report_extraction").provider,
-      ),
+      originalRead,
+      pageKeys:originalRead?rows.map(p=>sha256(JSON.stringify([p.sha256,p.rotation,p.sourceVersion,p.sourcePageNumber,
+        settings.profileId,settings.baseUrl,settings.provider,settings.visionModel]))):undefined,
+      maxOutputTokens: resolveAiMaxOutputTokens(settings.provider),
     },
   );
 }

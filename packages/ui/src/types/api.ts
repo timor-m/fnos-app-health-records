@@ -523,6 +523,8 @@ export type OcrPageDetail = {
 };
 
 export type ObservationEvidence = {
+  visualBox?:[number,number,number,number];
+  imageOnly?: boolean;
   pageId: string;
   lineIds: string[];
   sourceText: string;
@@ -1198,6 +1200,7 @@ export type ReportStructuredSection = {
 };
 
 export type ReportDetail = ReportSummary & {
+  originalReadEnabled?: boolean;
   ingestionSource?: "mcp_structured" | null;
   originalNarrativeSourceStatus?: "no_pages" | "missing_ocr" | "ready";
   observationDisplayOrder?: {pages:Record<string,string[]>;revision:string|null};

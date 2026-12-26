@@ -39,6 +39,9 @@ export type AiRuntimeRequest = {
   sessionKey?: string;
   messages: AiRuntimeMessage[];
   maxOutputTokens: number;
+  transcription?: boolean;
+  // Shared by all HTTP attempts for a direct-read page (or one reserved band).
+  imageBudget?: { remaining: number; checkPermission: () => void };
   temperature?: number;
   responseFormat?: "text" | "json_object";
   timeoutMs: number;
@@ -122,7 +125,7 @@ export function buildAiChatCompletionRequestBody(config: AiRuntimeConfig, reques
     ...(isMiniMax
       ? { max_completion_tokens: Math.min(2_048, request.maxOutputTokens), reasoning_split: true }
       : { max_tokens: request.maxOutputTokens }),
-    ...(isDeepSeek ? { thinking: { type: "disabled" as const } } : {}),
+    ...(isDeepSeek || (request.transcription && config.providerKey === "kimi") ? { thinking: { type: "disabled" as const } } : {}),
     ...(!isMiniMax && request.responseFormat === "json_object"
       ? { response_format: { type: "json_object" as const } }
       : {}),
@@ -146,17 +149,25 @@ export async function executeAiChatCompletion(
     networkCode: request.networkCode || "AI_NETWORK_ERROR",
     networkMessage: request.networkMessage || "无法连接 AI 服务"
   };
-  const send = (body: Record<string, unknown>) => fetchWithTimeout(endpoint, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      ...headers
-    },
-    body: JSON.stringify(body)
-  }, requestOptions);
+  const budget = request.transcription ? request.imageBudget ?? { remaining: 2, checkPermission: () => {} } : undefined;
+  const send = (body: Record<string, unknown>) => {
+    if (budget) {
+      budget.checkPermission();
+      if (budget.remaining <= 0) throw new Error("已达到本页原图发送上限");
+      budget.remaining--;
+    }
+    return fetchWithTimeout(endpoint, {
+      method: "POST",
+      // A 307/308 redirect would otherwise resend the image outside the counter.
+      ...(budget ? { redirect: "error" as const } : {}),
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body)
+    }, requestOptions);
+  };
+  const canRetry = () => !budget || budget.remaining > 0;
   let response = await send(requestBody);
 
-  if (!response.ok && response.status === 400 && "thinking" in requestBody) {
+  if (!response.ok && response.status === 400 && canRetry() && "thinking" in requestBody) {
     const detail = await upstreamError(response);
     if (/thinking/i.test(detail)) {
       const { thinking: _unsupported, ...fallbackBody } = requestBody;
@@ -167,7 +178,7 @@ export async function executeAiChatCompletion(
     }
   }
 
-  if (!response.ok && response.status === 400 && "response_format" in requestBody) {
+  if (!response.ok && response.status === 400 && canRetry() && "response_format" in requestBody) {
     const detail = await upstreamError(response);
     if (/response[_ ]format|json[_ ]object/i.test(detail)) {
       const { response_format: _unsupported, ...fallbackBody } = requestBody;

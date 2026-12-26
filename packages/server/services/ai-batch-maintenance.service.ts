@@ -2,6 +2,7 @@ import { createError } from 'h3';
 import { getDatabase } from '../database/client';
 import { isAdministrator, type RequestUser } from '../domain/request-user';
 import { assertMemberManage } from './member.service';
+import { getAiTaskSettings } from './ai-settings.service';
 import { isAiExtractionConfigured } from './ai-extraction.service';
 import { localOcrOnly } from './local-report-basics.service';
 import { queueManualAiExtraction } from './job-runner.service';
@@ -10,7 +11,12 @@ import { getDuplicatePause } from './report-duplicate-precheck.service';
 import { runHealthWorkflowRequest } from './health-workflow-request.service';
 
 type Mode = 'failed' | 'all';
-type Input = { memberId?: unknown; mode?: unknown; reportIds?: unknown; requestKey?: unknown };
+function originalReadTarget() {
+  const profile=getAiTaskSettings('report_extraction');
+  return profile.enabled && profile.originalReadEnabled ? `${new URL(profile.baseUrl).host} · ${profile.visionModel}` : null;
+}
+
+type Input = { originalReadTarget?: unknown; memberId?: unknown; mode?: unknown; reportIds?: unknown; requestKey?: unknown };
 
 function scope(user: RequestUser, input: Input) {
   if (!user.authenticated || !isAdministrator(user))
@@ -50,7 +56,8 @@ function candidates(memberId: string, mode: Mode) {
 export function previewAiBatchMaintenance(user: RequestUser, input: Input) {
   const { memberId, mode } = scope(user, input);
   if (!isAiExtractionConfigured()) throw createError({ statusCode: 409, statusMessage: 'AI 解析尚未启用或配置不完整' });
-  return { memberId, mode, ...candidates(memberId, mode) };
+  const target=originalReadTarget();
+  return { memberId, mode, ...candidates(memberId, mode), ...(target ? {originalReadTarget:target} : {}) };
 }
 
 export function queueAiBatchMaintenance(user: RequestUser, input: Input) {
@@ -61,6 +68,8 @@ export function queueAiBatchMaintenance(user: RequestUser, input: Input) {
   const reportIds = [...new Set(input.reportIds as string[])].sort();
   return runHealthWorkflowRequest(user, memberId, 'maintenance.ai-batch', { memberId, mode, reportIds, requestKey: input.requestKey }, () => {
     if (!isAiExtractionConfigured()) throw createError({ statusCode: 409, statusMessage: 'AI 解析尚未启用或配置不完整' });
+    if ((input.originalReadTarget ?? null) !== originalReadTarget())
+      throw createError({statusCode:409,statusMessage:'原件直读配置已变更，请重新预览并确认发送范围'});
     const eligible = new Set(candidates(memberId, mode).reportIds);
     let queued = 0;
     for (const id of reportIds) {

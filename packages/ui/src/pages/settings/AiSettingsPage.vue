@@ -18,7 +18,7 @@ import {
 } from "@lucide/vue";
 import SubPageHeader from "../../components/SubPageHeader.vue";
 import FormSelect from "../../components/FormSelect.vue";
-import { isMiniMaxM2Model } from "../../../../server/services/ai-provider";
+import { aiProviderHasRequiredApiKey, isMiniMaxM2Model } from "../../../../server/services/ai-provider";
 import { aiVisionModelHint } from "../../utils/ai-vision-model-hint";
 import { useConfirm } from "../../composables/useConfirm";
 import { useToast } from "../../composables/useToast";
@@ -42,6 +42,7 @@ type AiProfile = {
   provider: AiProviderKey;
   providerLabel: string;
   visionEnabled: boolean;
+  originalReadEnabled: boolean;
   baseUrl: string;
   textModel: string;
   visionModel: string;
@@ -111,6 +112,68 @@ function hostOf(baseUrl: string) {
 
 /* ---------- 连接配置编辑器 ---------- */
 const editorOpen = ref(false);
+const originalReadConsent = ref(false);
+function reportConnection(settings: AiSettings) {
+  const id = settings.taskBindings.report_extraction?.profileId || settings.defaultProfileId;
+  return settings.profiles.find(profile => profile.id === id);
+}
+const reportProfile = computed(() => reportConnection(ai.value));
+const originalReadBlocker = computed(() => {
+  const profile = reportProfile.value;
+  if (!profile) return "请先添加并选择报告解析连接。";
+  if (!ai.value.enabled) return "请先打开上方的「启用 AI 整理」。";
+  if (!profile.baseUrl.trim()) return "请先填写报告解析连接的 API 地址。";
+  if (!profile.visionModel.trim()) return "请先填写视觉模型名称并保存连接。";
+  if (isMiniMaxM2Model(profile.visionModel)) return "MiniMax M2 仅支持文本，请更换支持图片的视觉模型。";
+  const hasAuthHeader = profile.headers?.some(h => h.configured && /^(authorization|x-api-key)$/i.test(h.name));
+  if (aiProviderHasRequiredApiKey(profile.provider) && !profile.apiKeyConfigured && !hasAuthHeader)
+    return "请先配置报告解析连接的 API Key 或认证请求头。";
+  return "";
+});
+
+function toggleOriginalRead(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const profile = reportProfile.value;
+  originalReadConsent.value = false;
+  if (!input.checked && profile) {
+    profile.originalReadEnabled = false;
+    return;
+  }
+  input.checked = false;
+  if (originalReadBlocker.value || !profile) {
+    toast.show(originalReadBlocker.value);
+    return;
+  }
+  const { baseUrl, visionModel } = profile;
+  confirmDialog.ask({
+    title: "开启 AI 原件直读？",
+    message: [
+      `风险声明\n接收服务为 ${hostOf(baseUrl)}，视觉模型为 ${visionModel}。`,
+      "· 自动解析、重新解析和批量整理都会逐页发送原图，明确的目录、说明页可能跳过，已发送的图片无法撤回。",
+      "· 原图无法自动脱敏，可能包含姓名、证件号和健康信息。请确认已获授权并接受服务商的隐私政策。",
+      "· 每轮每页最多发送两次，包含兼容重试和复核。密集表格上下分区各发送一次。多页报告和复核可能增加费用。模型可能误读，请对照原件核实重要结果。",
+      "确认后还需点击「保存配置」才会生效。"
+    ].join("\n"),
+    confirmText: "已知悉并同意开启",
+    cancelText: "暂不开启",
+    danger: true,
+    run() {
+      if (profile !== reportProfile.value || profile.baseUrl !== baseUrl ||
+          profile.visionModel !== visionModel || originalReadBlocker.value) {
+        toast.show("报告解析配置已变化，请重新确认。");
+        return;
+      }
+      originalReadConsent.value = true;
+      profile.originalReadEnabled = true;
+    }
+  });
+}
+
+watch(() => reportProfile.value?.id, () => {
+  if (loading.value || saving.value) return;
+  originalReadConsent.value = false;
+  if (reportProfile.value) reportProfile.value.originalReadEnabled = false;
+}, { flush: "sync" });
 const editorId = ref("");
 const editorMessage = ref("");
 const editorHeadersLoading = ref(false);
@@ -133,6 +196,7 @@ const currentEditorProvider = computed(() =>
 );
 const supportsVision = computed(() => !isMiniMaxM2Model(editor.value.visionModel));
 const visionModelRequiredMessage = "已开启视觉增强，请先填写视觉模型名称";
+
 watch(supportsVision, (supported) => {
   if (!supported) editor.value.visionEnabled = false;
 });
@@ -262,6 +326,7 @@ async function applyEditor() {
     return;
   }
   if (visionModelMissing()) return;
+  const previous = ai.value.profiles.find(item => item.id === editorId.value);
   const label = currentEditorProvider.value?.label || "自定义";
   const typedKey = editor.value.apiKey.trim();
 
@@ -271,6 +336,9 @@ async function applyEditor() {
     provider: editor.value.provider,
     providerLabel: label,
     visionEnabled: editor.value.visionEnabled,
+    originalReadEnabled: previous?.originalReadEnabled === true &&
+      previous.provider === editor.value.provider && previous.baseUrl === editor.value.baseUrl.trim() &&
+      previous.visionModel === editor.value.visionModel.trim(),
     baseUrl: editor.value.baseUrl.trim(),
     textModel: editor.value.textModel.trim(),
     visionModel: editor.value.visionModel.trim(),
@@ -432,12 +500,19 @@ function editableSettings(value: AiSettings): AiSettings {
 
 function applyLoadedSettings(value: AiSettings) {
   ai.value = editableSettings(value);
+  originalReadConsent.value = reportProfile.value?.originalReadEnabled === true;
   persistedIds.value = new Set(value.profiles.map((profile) => profile.id));
   savedSnapshot.value = JSON.stringify(ai.value);
 }
 
 async function save(settings = ai.value, secret?: { id: string; apiKey: string; clearApiKey: boolean; headers?: Array<{name:string;value:string}> }) {
   if (saving.value) return false;
+  const target = reportConnection(settings);
+  if (target?.originalReadEnabled && !originalReadConsent.value) {
+    message.value = "请先确认原件发送范围和费用风险";
+    if (secret) message.value += "，或关闭主页面的原件直读";
+    return false;
+  }
   saving.value = true; message.value = "";
   try {
     const taskBindings = Object.fromEntries(implementedTasks.value.map((task) => {
@@ -459,6 +534,7 @@ async function save(settings = ai.value, secret?: { id: string; apiKey: string; 
         name: profile.name,
         provider: profile.provider,
         visionEnabled: profile.visionEnabled,
+        originalReadEnabled: profile.id === target?.id && profile.originalReadEnabled === true,
         baseUrl: profile.baseUrl,
         textModel: profile.textModel,
         visionModel: profile.visionModel,
@@ -539,7 +615,7 @@ onUnmounted(() => {
 
 <template>
   <section class="settings-page">
-    <SubPageHeader title="AI 解析模型" description="原图仅在视觉增强开启后发送" />
+    <SubPageHeader title="AI 解析模型" description="开启视觉增强或原件直读后，报告页面图片会发送至所选服务商" />
     <div v-if="loading" class="settings-band"><div class="loading-list"><span v-for="index in 3" :key="index"></span></div></div>
     <p v-else-if="loadError" class="settings-band inline-panel-error">
       {{ loadError }}<button class="error-retry" type="button" @click="loadSettings">重试</button>
@@ -569,7 +645,28 @@ onUnmounted(() => {
       <section class="settings-band" :inert="saving">
         <header><Bot :size="21" /><div><h3>模型配置</h3><p>使用兼容 Chat Completions 的服务</p></div></header>
         <div class="settings-form">
-          <label class="toggle-row"><div><strong>启用 AI 整理</strong><span>识别后的文本由 AI 整理为结构化字段</span></div><input v-model="ai.enabled" class="switch" type="checkbox" /></label>
+          <label class="toggle-row"><div><strong>启用 AI 整理</strong><span>使用所选模型整理报告内容</span></div><input v-model="ai.enabled" class="switch" type="checkbox" /></label>
+          <label class="toggle-row">
+            <div><strong>AI 原件直读</strong><span>逐页读取报告原图，优先于视觉增强。OCR 辅助定位，不执行用药等专项提取。</span></div>
+            <input type="checkbox" class="switch" aria-label="AI 原件直读" aria-describedby="original-read-risk"
+              :checked="reportProfile?.originalReadEnabled === true"
+              @change="toggleOriginalRead" />
+          </label>
+          <div id="original-read-risk" class="field-hint" aria-live="polite">
+            <template v-if="originalReadBlocker">
+              <strong class="original-read-warning"><AlertCircle :size="16" />
+                {{ reportProfile?.originalReadEnabled ? "当前未生效" : "暂时无法开启" }} · {{ originalReadBlocker }}
+              </strong>
+              <button v-if="!reportProfile" type="button" class="soft-action-button" @click="openEditor()">添加连接</button>
+              <button v-else-if="ai.enabled" type="button" class="soft-action-button" @click="openEditor(reportProfile)">
+                {{ !reportProfile.visionModel || isMiniMaxM2Model(reportProfile.visionModel) ? "配置视觉模型" : "编辑连接" }}
+              </button>
+            </template>
+            <template v-if="reportProfile">
+              <div>{{ reportProfile.name }} · {{ hostOf(reportProfile.baseUrl) }} · {{ reportProfile.visionModel || "未配置视觉模型" }}</div>
+              <strong v-if="reportProfile.originalReadEnabled" class="original-read-warning">将发送待识别页面图片，包含未脱敏信息，可能增加费用。</strong>
+            </template>
+          </div>
           <label>
             <span>默认连接</span>
             <FormSelect
@@ -585,7 +682,7 @@ onUnmounted(() => {
             <input v-model.number="ai.requestTimeoutSeconds" type="number" min="30" max="3600" step="30" inputmode="numeric" />
             <small class="field-hint">每个报告解析单元最多等待 30～3600 秒，本地大模型建议保留默认 600 秒或适当提高</small>
           </label>
-          <label>
+          <label v-if="!reportProfile?.originalReadEnabled">
             <span>AI 解析程度</span>
             <FormSelect v-model="ai.extractionDepth" :options="[
               { value: 'overview', label: '概览（默认，更省 Token）' },
@@ -776,3 +873,9 @@ onUnmounted(() => {
     </Teleport>
   </section>
 </template>
+
+<style scoped>
+.original-read-warning { display:flex; align-items:center; gap:6px; color:var(--danger); font-size:14px; line-height:1.6; }
+.original-read-warning svg { flex:none; }
+#original-read-risk { display:grid; justify-items:start; gap:6px; overflow-wrap:anywhere; }
+</style>

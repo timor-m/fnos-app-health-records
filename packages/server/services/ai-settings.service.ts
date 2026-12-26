@@ -39,6 +39,7 @@ export type AiProfile = {
   name: string;
   provider: AiProviderKey;
   visionEnabled: boolean;
+  originalReadEnabled: boolean;
   baseUrl: string;
   textModel: string;
   visionModel: string;
@@ -56,6 +57,7 @@ export type AiProfileInput = {
   name?: string;
   provider?: string;
   visionEnabled?: boolean;
+  originalReadEnabled?: boolean;
   baseUrl?: string;
   textModel?: string;
   visionModel?: string;
@@ -82,6 +84,7 @@ export type AiSettingsInput = {
   // 兼容旧版按服务商保存的表单字段
   provider?: string;
   visionEnabled?: boolean;
+  originalReadEnabled?: boolean;
   baseUrl?: string;
   textModel?: string;
   visionModel?: string;
@@ -97,6 +100,7 @@ type StoredAiProfile = {
   name?: string;
   provider?: string;
   visionEnabled?: boolean;
+  originalReadEnabled?: boolean;
   baseUrl?: string;
   textModel?: string;
   visionModel?: string;
@@ -107,6 +111,7 @@ type StoredAiProfile = {
 // 旧版（v1）按服务商存储的结构，读取时自动迁移为 profiles 列表
 type StoredProviderSettings = {
   visionEnabled?: boolean;
+  originalReadEnabled?: boolean;
   baseUrl?: string;
   textModel?: string;
   visionModel?: string;
@@ -203,6 +208,7 @@ function providerDefaults(provider: AiProviderKey) {
   const defaults = aiProviderCatalog[provider];
   return {
     visionEnabled: false,
+    originalReadEnabled: false,
     baseUrl: defaults.defaultBaseUrl,
     textModel: defaults.defaultTextModel,
     visionModel: defaults.defaultVisionModel,
@@ -237,6 +243,7 @@ function parseStoredProfile(raw: StoredAiProfile, taken: Set<string>): AiProfile
     provider,
     headers: typeof raw.headersEncrypted === "string" ? resolveAiHeaders(Object.entries(JSON.parse(decrypt(raw.headersEncrypted))).map(([name,value])=>({name,value}))) : {},
     visionEnabled: raw.visionEnabled === true,
+    originalReadEnabled: raw.originalReadEnabled === true,
     baseUrl: normalizeProviderBaseUrl(provider, typeof raw.baseUrl === "string" ? raw.baseUrl : defaults.baseUrl),
     textModel: typeof raw.textModel === "string" ? raw.textModel : defaults.textModel,
     visionModel: typeof raw.visionModel === "string" ? raw.visionModel : defaults.visionModel,
@@ -257,6 +264,7 @@ function migrateLegacySettings(stored: StoredAiSettings): ParsedAiSettings {
     return {
       headers: {},
       visionEnabled: raw.visionEnabled === true,
+      originalReadEnabled: raw.originalReadEnabled === true,
       baseUrl: normalizeProviderBaseUrl(provider, typeof raw.baseUrl === "string" ? raw.baseUrl : defaults.baseUrl),
       textModel: typeof raw.textModel === "string" ? raw.textModel : defaults.textModel,
       visionModel: typeof raw.visionModel === "string" ? raw.visionModel : defaults.visionModel,
@@ -280,6 +288,7 @@ function migrateLegacySettings(stored: StoredAiSettings): ParsedAiSettings {
     const merged = legacyProviders[selectedProvider];
     legacyProviders[selectedProvider] = {
       visionEnabled: merged?.visionEnabled ?? flat?.visionEnabled ?? false,
+      originalReadEnabled: merged?.originalReadEnabled ?? flat?.originalReadEnabled ?? false,
       baseUrl: merged?.baseUrl ?? flat?.baseUrl ?? "",
       textModel: merged?.textModel ?? flat?.textModel ?? "",
       visionModel: merged?.visionModel ?? flat?.visionModel ?? "",
@@ -445,6 +454,7 @@ function serializeSettings(parsed: ParsedAiSettings) {
       name: profile.name,
       provider: profile.provider,
       visionEnabled: profile.visionEnabled,
+      originalReadEnabled: profile.originalReadEnabled === true,
       baseUrl: profile.baseUrl,
       textModel: profile.textModel,
       visionModel: profile.visionModel,
@@ -462,6 +472,7 @@ function publicProfile(profile: AiProfile) {
     provider: profile.provider,
     providerLabel: aiProviderCatalog[profile.provider].label,
     visionEnabled: profile.visionEnabled,
+    originalReadEnabled: profile.originalReadEnabled === true,
     baseUrl: profile.baseUrl,
     textModel: profile.textModel,
     visionModel: profile.visionModel,
@@ -485,6 +496,7 @@ function publicSettings(parsed: ParsedAiSettings) {
     // 旧版平铺字段镜像当前默认连接，兼容仍在读取旧字段的调用方
     provider: active?.provider || "deepseek",
     visionEnabled: active?.visionEnabled === true,
+    originalReadEnabled: active?.originalReadEnabled === true,
     baseUrl: active?.baseUrl || "",
     textModel: active?.textModel || "",
     visionModel: active?.visionModel || "",
@@ -540,6 +552,7 @@ export function getAiTaskSettings(taskKey: AiTaskKey, includeSecret = false) {
     model: binding?.model || profile?.textModel || "",
     visionModel: profile?.visionModel || "",
     visionEnabled: profile?.visionEnabled === true,
+    originalReadEnabled: profile?.originalReadEnabled === true,
     apiKey: includeSecret ? profile?.apiKey || "" : "",
     headers: includeSecret ? profile?.headers || {} : {},
     inherited: !binding
@@ -558,6 +571,7 @@ function hasLegacySaveFields(input: AiSettingsInput) {
     || input.textModel !== undefined
     || input.visionModel !== undefined
     || input.visionEnabled !== undefined
+    || input.originalReadEnabled !== undefined
     || typeof input.apiKey === "string"
     || input.headers !== undefined
     || input.clearApiKey === true
@@ -585,6 +599,12 @@ function applyProfileInput(
   const apiKey = submittedKey || (raw.clearApiKey === true ? "" : existing?.apiKey || "");
   const visionEnabled = raw.visionEnabled === undefined ? existing?.visionEnabled === true : raw.visionEnabled === true;
   const visionModel = String(raw.visionModel ?? existing?.visionModel ?? defaults.visionModel).trim();
+  const baseUrl = resolveAiBaseUrl(provider, raw.baseUrl, existing?.baseUrl || defaults.baseUrl);
+  const originalReadEnabled = raw.originalReadEnabled === true || (raw.originalReadEnabled === undefined &&
+    existing?.originalReadEnabled === true && existing.provider === provider && existing.baseUrl === baseUrl);
+  if (originalReadEnabled && (!visionModel || isMiniMaxM2Model(visionModel))) {
+    throw createError({ statusCode: 400, data: { code: "AI_CONFIG_INVALID" }, statusMessage: "AI 原件直读需要可识别图片的视觉模型" });
+  }
   if (isMiniMaxM2Model(visionModel) && visionEnabled) {
     throw createError({ statusCode: 400, data: { code: "AI_CONFIG_INVALID" }, statusMessage: "MiniMax M2 系列当前不支持视觉增强，请关闭视觉增强" });
   }
@@ -596,7 +616,8 @@ function applyProfileInput(
     name: (typeof raw.name === "string" ? raw.name.trim() : "") || existing?.name || aiProviderCatalog[provider].label,
     provider,
     visionEnabled,
-    baseUrl: resolveAiBaseUrl(provider, raw.baseUrl, existing?.baseUrl || defaults.baseUrl),
+    originalReadEnabled,
+    baseUrl,
     textModel: String(raw.textModel || existing?.textModel || defaults.textModel).trim(),
     visionModel,
     headers: resolveAiHeaders(raw.headers, existing?.headers),
@@ -701,6 +722,7 @@ export function saveAiSettings(input: AiSettingsInput | undefined) {
         id: existing?.id,
         provider,
         visionEnabled: input.visionEnabled,
+        originalReadEnabled: input.originalReadEnabled,
         baseUrl: input.baseUrl,
         textModel: input.textModel,
         visionModel: input.visionModel,

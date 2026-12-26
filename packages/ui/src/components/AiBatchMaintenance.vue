@@ -6,7 +6,7 @@ import { useConfirm } from '../composables/useConfirm';
 import { request } from '../utils/api';
 import { createSubmissionKey } from '../utils/submission-key';
 
-type Preview = { memberId: string; mode: 'failed' | 'all'; scanned: number; eligible: number; reportIds: string[] };
+type Preview = { originalReadTarget?: string; memberId: string; mode: 'failed' | 'all'; scanned: number; eligible: number; reportIds: string[] };
 type Result = { queued: number; skipped: number };
 const app = useAppContext();
 const confirm = useConfirm();
@@ -42,7 +42,7 @@ async function preview() {
     if (!current()) return;
     if (value.memberId !== memberId || value.mode !== selectedMode) throw Error('整理范围已变化，请重新预览');
     if (!value.eligible) { error.value = '当前范围没有可整理的报告。正在处理、缺少识别文字或需要先处理其他问题的报告会跳过。'; busy.value = false; return; }
-    const body = { memberId, mode: selectedMode, reportIds: value.reportIds };
+    const body = { memberId, mode: selectedMode, reportIds: value.reportIds, originalReadTarget: value.originalReadTarget };
     const requestKey = pending?.requestKey || submission.forRequest('maintenance.ai-batch', body);
     const confirmation = {
       title: selectedMode === 'failed' ? '批量重试失败的 AI 整理' : '全部重新 AI 整理',
@@ -51,7 +51,9 @@ async function preview() {
         '',
         `· 处理范围：${selectedMode === 'failed' ? '仅重试失败的 AI 整理' : '全部重新整理，包括已成功的报告'}。`,
         `· 本次数量：扫描 ${value.scanned} 份，预计整理 ${value.eligible} 份报告，跳过 ${value.scanned - value.eligible} 份。`,
-        '· 处理方式：复用已有 OCR 文字，不重新识别原件。',
+        value.originalReadTarget
+          ? `· 原件直读将向 ${value.originalReadTarget} 发送上述报告的待识别页面图片，可能包含姓名、证件号等未脱敏信息。请确认已获授权并接受逐页计费风险。`
+          : '· 处理方式：复用已有 OCR 文字，不重新识别原件。',
         '· 模型费用：使用当前 AI 配置，可能产生模型费用。',
         '· 已有结果：新结果完整成功前继续保留，整理失败不会覆盖旧结果。',
         '· 人工校对：手工修改的内容保留，不会被 AI 自动覆盖。',
@@ -67,7 +69,12 @@ async function preview() {
           const next = await request<Result>('maintenance/ai-batch', { method: 'POST', body: JSON.stringify({ ...body, requestKey }) });
           if (!current()) return;
           result.value = next; pending = null; submission.reset(); app.notifyDataChanged();
-        } catch (cause) { if (current()) error.value = cause instanceof Error ? cause.message : '批量整理提交失败'; }
+        } catch (cause) {
+          if (current()) {
+            error.value = cause instanceof Error ? cause.message : '批量整理提交失败';
+            if (error.value.includes('重新预览')) { pending = null; submission.reset(); }
+          }
+        }
         finally { if (current()) busy.value = false; }
       }
     };
@@ -89,7 +96,7 @@ async function preview() {
       <label><input v-model="mode" type="radio" value="failed" />仅重试失败</label>
       <label><input v-model="mode" type="radio" value="all" />全部重新整理（包括成功报告）</label>
     </fieldset>
-    <p class="preview-hint">复用已有 OCR 文字，使用当前 AI 配置，可能产生模型费用。任务在后台继续，可在报告处理进度和 AI 审计查看。</p>
+    <p class="preview-hint">使用当前 AI 配置，可能产生模型费用。开启原件直读时将发送所有入选报告的页面图片。任务在后台继续，可在报告处理进度和 AI 审计查看。</p>
     <button class="maintenance-action" type="button" :disabled="busy || !writable" :aria-busy="busy" @click="preview"><RefreshCw :size="16" :class="{ 'spin-icon': busy }" />{{ busy ? '正在核对…' : pending ? '重试提交' : '预览整理范围' }}</button>
     <p v-if="error" role="alert" class="inline-panel-error">{{ error }}</p>
     <p v-if="result" role="status">已加入队列 {{ result.queued }} 份，因状态变化跳过 {{ result.skipped }} 份。可离开页面，任务将在后台继续。</p>
