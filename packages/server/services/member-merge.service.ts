@@ -1,3 +1,4 @@
+import { invalidateAgentPayloads } from './agent-retention';
 import {discardMemberTrendSnapshots} from './trend-snapshot-runner.service';
 import {doctorBackgroundColumns} from '../database/doctor-context-draft';
 import { createHash, randomBytes } from 'node:crypto';
@@ -165,7 +166,10 @@ export function executeMemberMerge(user:RequestUser,token:unknown) {
   db.prepare('UPDATE health_members SET blood_type_source_report_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?').run(target);
   // Temporary MCP uploads keep their original owner. Never widen a connection to the merged target.
   if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='agent_transfers' AND type='table'").get()) db.prepare('UPDATE agent_transfers SET expires_at=0 WHERE subject_member_id=?').run(source);
-  if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='agent_grants' AND type='table'").get()) db.prepare('UPDATE agent_grants SET revoked_at=? WHERE EXISTS(SELECT 1 FROM json_each(member_ids_json) WHERE value=?)').run(Date.now(),source);
+  if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='agent_grants' AND type='table'").get()){
+   const revoked=db.prepare('UPDATE agent_grants SET revoked_at=? WHERE revoked_at IS NULL AND EXISTS(SELECT 1 FROM json_each(member_ids_json) WHERE value=?) RETURNING id').all(Date.now(),source);
+   for(const grant of revoked)invalidateAgentPayloads(String(grant.id));
+  }
   db.prepare('UPDATE health_members SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?').run(source);
   for(const mid of [source,target]) db.prepare('INSERT INTO member_permission_versions(member_id,version) VALUES(?,1) ON CONFLICT(member_id) DO UPDATE SET version=version+1').run(mid);
   // Cache/ownership changes invalidate pending UI edits while preserving report IDs and files.

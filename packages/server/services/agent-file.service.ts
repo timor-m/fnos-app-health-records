@@ -1,3 +1,4 @@
+import { cleanupAgentTransfers } from './agent-retention';
 import { reserveAgentTransfer } from './agent-transfer-state';
 import { randomBytes, createHash } from 'node:crypto';
 import { mkdirSync, rmSync, existsSync, statSync, statfsSync } from 'node:fs';
@@ -22,21 +23,30 @@ export function openAgentTransfer(grant:AgentGrant,input:{memberId:string;origin
  const reserved=getDatabase().prepare("SELECT COALESCE(SUM(size),0) AS bytes FROM agent_transfers WHERE grant_id=? AND (direction='upload' OR resource_kind IN ('export','feedback','diagnostic')) AND expires_at>?").get(grant.id,Date.now())!;
  if(Number(reserved.bytes)+input.size>2*1024*1024*1024)agentError('本连接待处理文件总大小超过 2 GB',413);
  if(Number(active.n)>=1000)agentError('待传文件过多，请先完成或清理',429);
- const id=createId('transfer'),token=randomBytes(32).toString('base64url'),root=join(getAppConfig().storageDir,'upload-staging','mcp');mkdirSync(root,{recursive:true,mode:0o700});
+ const id=createId('transfer'),root=join(getAppConfig().storageDir,'upload-staging','mcp');mkdirSync(root,{recursive:true,mode:0o700});
  const disk=statfsSync(root);if(disk.bavail*disk.bsize<input.size+64*1024*1024)agentError('存储空间不足',507);
  const path=join(root,id),expiresAt=Date.now()+3600000;
- getDatabase().prepare('INSERT INTO agent_transfers(id,grant_id,subject_member_id,resource_kind,resource_id,direction,token_hash,original_name,path,size,complete,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(id,grant.id,input.memberId,null,null,'upload',hash(token),basename(input.originalName).slice(0,240),path,input.size,0,expiresAt);
- return {handle:id,url:new URL('/files/'+id,agentSettings().publicUrl).toString(),method:'PUT',headers:{'X-MCP-Transfer':token},requiresAuthorization:'Use the same Authorization Bearer header as MCP',expiresAt,size:input.size};
+ getDatabase().prepare('INSERT INTO agent_transfers(id,grant_id,subject_member_id,resource_kind,resource_id,direction,token_hash,original_name,path,size,complete,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(id,grant.id,input.memberId,null,null,'upload','',basename(input.originalName).slice(0,240),path,input.size,0,expiresAt);
+ return {handle:id};
+}
+
+// Only the authenticated MCP client can request a fresh transfer secret. Never persist it in an operation.
+export function agentUploadInstructions(grant:AgentGrant,id:string) {
+ const db=getDatabase();
+ const row=db.prepare(`SELECT subject_member_id,expires_at,size,complete FROM agent_transfers
+  WHERE id=? AND grant_id=? AND direction='upload' AND resource_kind IS NULL AND expires_at>?`).get(id,grant.id,Date.now());
+ if(!row)return null;
+ assertMemberManage(agentUser(grant),String(row.subject_member_id));
+ if(row.complete)return {handle:id,complete:true};
+ const token=randomBytes(32).toString('base64url');
+ db.prepare('UPDATE agent_transfers SET token_hash=? WHERE id=?').run(hash(token),id);
+ return {handle:id,url:new URL('/files/'+id,agentSettings().publicUrl).toString(),method:'PUT',headers:{'X-MCP-Transfer':token},requiresAuthorization:'Use the same Authorization Bearer header as MCP',expiresAt:row.expires_at,size:row.size};
 }
 export function agentUploadedFile(grant:AgentGrant,id:string,memberId:string){
  loadAgentGrant(grant.id);assertMemberManage(agentUser(grant),memberId);
  const row=getDatabase().prepare("SELECT * FROM agent_transfers WHERE id=? AND grant_id=? AND subject_member_id=? AND direction='upload' AND resource_kind IS NULL AND complete=1 AND expires_at>?").get(id,grant.id,memberId,Date.now());
  if(!row||!existsSync(String(row.path))||statSync(String(row.path)).size!==row.size)agentError('文件句柄无效或已过期',404);
  return {originalName:String(row.original_name),sourcePath:String(row.path),size:Number(row.size)};
-}
-export function cleanupAgentTransfers(){
- const db=getDatabase(),rows=db.prepare('SELECT id,path,direction,resource_kind FROM agent_transfers WHERE expires_at<=?').all(Date.now());
- for(const row of rows){if(row.direction==='upload'||['export','feedback','diagnostic'].includes(String(row.resource_kind)))rmSync(String(row.path),{force:true});db.prepare('DELETE FROM agent_transfers WHERE id=?').run(row.id);}
 }
 export const handleAgentFile=defineEventHandler(async event=>{
  if(backupSnapshotActive()||storageMigrationPaused())return new Response('正在维护',{status:503});
@@ -61,8 +71,9 @@ export const handleAgentFile=defineEventHandler(async event=>{
  reader=event.req.body.getReader();
  try{
   while(true){if(aborted)agentError('连接已撤销',401);const chunk=await reader.read();if(chunk.done)break;bytes+=chunk.value.byteLength;if(bytes>Number(row.size)||bytes>maxSize)agentError('文件超出限制',413);let offset=0;while(offset<chunk.value.byteLength){const saved=await file.write(chunk.value,offset,chunk.value.byteLength-offset);if(!saved.bytesWritten)agentError('文件写入失败');offset+=saved.bytesWritten;}}
-  if(bytes!==row.size)agentError('文件未完整接收');await file.sync();loadAgentGrant(grant.id);
-  getDatabase().prepare('UPDATE agent_transfers SET complete=1 WHERE id=?').run(id);return new Response(JSON.stringify({complete:true,size:bytes}),{headers:{'content-type':'application/json','cache-control':'no-store'}});
+  if(bytes!==row.size)agentError('文件未完整接收');await file.sync();if(aborted)agentError('授权已变化',403);assertMemberManage(agentUser(grant),String(row.subject_member_id));
+  if(!getDatabase().prepare("UPDATE agent_transfers SET complete=1,token_hash='' WHERE id=? AND expires_at>?").run(id,Date.now()).changes)agentError('传输已过期',403);
+  return new Response(JSON.stringify({complete:true,size:bytes}),{headers:{'content-type':'application/json','cache-control':'no-store'}});
  }catch{rmSync(String(row.path),{force:true});return new Response('文件未保存，请重新上传',{status:400});}
  finally{await file.close();reader.releaseLock();finishBackupMutation(event.req);finishStorageRequest(event.req);release();}
 });

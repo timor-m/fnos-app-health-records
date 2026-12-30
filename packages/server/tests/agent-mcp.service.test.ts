@@ -1,13 +1,13 @@
 import { getAppConfig as requireConfigForTest } from '../utils/runtime-config';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, rmSync, readdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getDatabase, closeDatabaseForTests } from '../database/client';
 import type { RequestUser } from '../domain/request-user';
-import { createAgentGrant, authenticateAgent, revokeAgentGrant, writeAgentSettings } from '../services/agent-access.service';
-import { callAgentTool, executeAgentOperation } from '../services/agent-operation.service';
+import { createAgentGrant, authenticateAgent, revokeAgentGrant, writeAgentSettings, updateAgentGrant, agentUser } from '../services/agent-access.service';
+import { callAgentTool, executeAgentOperation, getAgentOperation } from '../services/agent-operation.service';
 import { getReportDetail } from '../services/records.service';
 const user:RequestUser={id:'agent-test',displayName:'合成账号',provider:'development',authenticated:true,isAdmin:true,isGatewayAdmin:true};
 async function fixture(run:()=>unknown|Promise<unknown>){const dir=mkdtempSync(join(tmpdir(),'health-agent-')),before={...process.env};process.env.STORAGE_DIR=dir;process.env.NODE_ENV='development';try{
@@ -29,7 +29,7 @@ test('retired tools cannot be granted, restored from old snapshots or confirmed'
  const {grant:g,issued}=grant(false),db=getDatabase();
  const {agentToolDefinitions}=await import('../services/agent-tools.service');
  const {getAgentOperation}=await import('../services/agent-operation.service');
- const removed='scan_member_report_quality get_report_quality_summary list_observation_review_issues get_report_review_context preview_report_corrections preview_trend_admission apply_report_corrections list_report_correction_history undo_report_corrections create_structured_report validate_structured_report append_structured_observations review_report_observations get_report_ocr get_report_page_ocr download_report_page download_report_original export_member normalize_indicators queue_ai_batch organize_health_process queue_report_ai import_nas_reports run_backup_schedule restore_backup clear_user_audit set_member_permission reset_local_account_password create_feedback decide_duplicate_reports_batch'.split(' ');
+ const removed='list_record_audit scan_member_report_quality get_report_quality_summary list_observation_review_issues get_report_review_context preview_report_corrections preview_trend_admission apply_report_corrections list_report_correction_history undo_report_corrections create_structured_report validate_structured_report append_structured_observations review_report_observations get_report_ocr get_report_page_ocr download_report_page download_report_original export_member normalize_indicators queue_ai_batch organize_health_process queue_report_ai import_nas_reports run_backup_schedule restore_backup clear_user_audit set_member_permission reset_local_account_password create_feedback decide_duplicate_reports_batch'.split(' ');
  const names=new Set(agentToolDefinitions().map(t=>t.name));
  const pending=callAgentTool(g,'create_symptom',{...symptom,requestId:'retired-write-001'}) as any;
  db.prepare('UPDATE agent_operations SET tool=? WHERE id=?').run('create_structured_report',pending.operationId);
@@ -88,9 +88,19 @@ test('binary file upload is grant-bound, size-checked, and imports through the n
  const {createServer}=await import('node:net');const reservation=createServer();await new Promise<void>(resolve=>reservation.listen(0,'127.0.0.1',resolve));const port=(reservation.address() as {port:number}).port;await new Promise<void>(resolve=>reservation.close(()=>resolve()));
  const {syncAgentListener,closeAgentListener}=await import('../services/agent-listener.service');
  writeAgentSettings(user,{enabled:true,listenMode:'local',listenPort:port,publicUrl:`http://127.0.0.1:${port}/mcp`,consoleUrl:'http://127.0.0.1:3334'});
- const issued=createAgentGrant(user,{name:'合成文件客户端',memberIds:['member-a'],scopes:['files:write','reports:write'],directScopes:['files:write'],days:7}),g=authenticateAgent('Bearer '+issued.token);
+ const issued=createAgentGrant(user,{name:'合成文件客户端',memberIds:['member-a'],scopes:['files:write','reports:write'],directScopes:['files:write','reports:write'],days:7}),g=authenticateAgent('Bearer '+issued.token);
  const data=Buffer.from('%PDF-1.4\n%synthetic fixture\n%%EOF');
- const transfer=(callAgentTool(g,'create_file_upload',{memberId:'member-a',originalName:'synthetic.pdf',size:data.length,requestId:'file-upload-request-01'}) as any).result;
+ const upload=callAgentTool(g,'create_file_upload',{memberId:'member-a',originalName:'synthetic.pdf',size:data.length,requestId:'file-upload-request-01'}) as any;
+ const transfer=upload.result;
+ const savedOperation=getDatabase().prepare('SELECT args_json,result_json FROM agent_operations WHERE id=?').get(upload.operationId)!;
+ assert.equal(savedOperation.args_json,'{}');
+ assert.ok(!String(savedOperation.result_json).includes(transfer.headers['X-MCP-Transfer']));
+ assert.ok(!JSON.stringify(getAgentOperation(user,upload.operationId)).includes('X-MCP-Transfer'));
+ const second=callAgentTool(g,'create_file_upload',{memberId:'member-a',originalName:'synthetic2.pdf',size:data.length,requestId:'file-upload-request-02'}) as any;
+ const batch=callAgentTool(g,'import_uploaded_reports',{memberId:'member-a',handles:[transfer.handle,second.result.handle],requestKey:'synthetic-file-request-batch',requestId:'file-import-batch-01'}) as any;
+ assert.equal(batch.status,'pending');
+ assert.equal(getDatabase().prepare('SELECT count(*) AS n FROM report_pages').get()!.n,0);
+ assert.equal(executeAgentOperation(user,batch.operationId,true).status,'rejected');
  try{
   await syncAgentListener();
   assert.equal((await fetch(transfer.url,{method:'PUT',headers:{Authorization:'Bearer '+issued.token},body:data})).status,404);
@@ -100,8 +110,17 @@ test('binary file upload is grant-bound, size-checked, and imports through the n
   const received=await fetch(transfer.url,{method:'PUT',headers:{Authorization:'Bearer '+issued.token,...transfer.headers},body:data});assert.equal(received.status,200);
   const {agentUploadedFile}=await import('../services/agent-file.service');assert.equal(agentUploadedFile(g,transfer.handle,'member-a').size,data.length);
   assert.throws(()=>agentUploadedFile(g,transfer.handle,'member-b'));
+  assert.deepEqual((callAgentTool(g,'get_operation',{operationId:upload.operationId}) as any).result,{handle:transfer.handle,complete:true});
   const saved=callAgentTool(g,'import_uploaded_reports',{memberId:'member-a',handles:[transfer.handle],requestKey:'synthetic-file-request-0001',requestId:'file-import-request-01'}) as any;
   assert.equal(saved.status,'running');await new Promise(resolve=>setTimeout(resolve,20));assert.equal((callAgentTool(g,'get_operation',{operationId:saved.operationId}) as any).status,'succeeded');assert.equal(getDatabase().prepare('SELECT count(*) AS n FROM report_pages').get()!.n,1);assert.ok(Number(getDatabase().prepare('SELECT count(*) AS n FROM processing_jobs').get()!.n)>0);
+  const receipt=(callAgentTool(g,'get_operation',{operationId:saved.operationId}) as any).result;
+  assert.ok(receipt.reportId);assert.equal(receipt.pages,undefined);
+  const path=agentUploadedFile(g,transfer.handle,'member-a').sourcePath;
+  revokeAgentGrant(user,g.id);
+  assert.equal(existsSync(path),false);
+  assert.equal(getDatabase().prepare("SELECT count(*) AS n FROM agent_transfers").get()!.n,0);
+  const page=getDatabase().prepare('SELECT storage_path AS file FROM report_pages').get()!;
+  assert.ok(existsSync(join(requireConfigForTest().storageDir,String(page.file))));
  }finally{await closeAgentListener();}
 }));
 test('listener port conflict rolls configuration back and keeps the existing endpoint alive',()=>fixture(async()=>{
@@ -271,7 +290,9 @@ test('operation history paginates beyond fifty records and merges durable receip
  const last=listAgentOperations(user,g.id,{page:4,pageSize:20}) as any;assert.equal(last.items.length,2);assert.equal(new Set([...firstThree,...last.items.map((row:any)=>row.id)]).size,62);
  assert.equal(JSON.stringify(pages).includes('private'),false);
  const scoped=listAgentOperations({...user,id:'different-owner'},g.id,{page:1,pageSize:10}) as any;assert.equal(scoped.total,0);
- const pending=listAgentOperations(user,g.id,{page:1,pageSize:100,status:'pending'}) as any;assert.equal(pending.total,31);assert.ok(pending.items.every((row:any)=>row.status==='pending'));
+ // These legacy rows have no policy binding and must retain their audit status only.
+ const expired=listAgentOperations(user,g.id,{page:1,pageSize:100,status:'expired'}) as any;assert.equal(expired.total,31);assert.ok(expired.items.every((row:any)=>row.status==='expired'));
+ assert.equal(getAgentOperation(user,'agentop_'+(99).toString(16).padStart(32,'0')).result,null);
 }));
 test('legacy audit metadata is added after backup and preserves historical rows across repeated startup',()=>fixture(()=>{
  const {grant:g}=grant();const db=getDatabase(),count=db.prepare('SELECT count(*) AS n FROM agent_audit').get()!.n;
@@ -308,4 +329,143 @@ test('normalization separates ABI sides and respects specimen and unit conversio
    assert.equal(convertUnit('laboratory_cholic_acid',2,'mg/L',unit),2);
  }
  assert.equal(convertUnit('laboratory_cholic_acid',2,'mg/mL','mg/L'),null);
+}));
+
+function scopedGrant(scopes:string[],memberIds=['member-a'],directScopes:string[]=[],toolNames?:string[]){
+ const issued=createAgentGrant(user,{name:'synthetic',memberIds,scopes,directScopes,toolNames,days:7});
+ return authenticateAgent('Bearer '+issued.token);
+}
+
+test('MCP filters report searches before pagination, denies other members and excludes application-only notifications',()=>fixture(async()=>{
+ const db=getDatabase(),{reportId}=seedReport();
+ db.prepare("INSERT INTO reports(id,member_id,created_by,report_type,title,status,report_issued_at) VALUES('synthetic-b','member-b',?,'lab','synthetic','ready','2099-01-01')").run(user.id);
+ const scopes=['reports:read','records:read','trends:read','notifications:read','notifications:write','reminders:read'];
+ const g=scopedGrant(scopes,['member-a'],['notifications:write']);
+ const page=callAgentTool(g,'search_reports',{limit:1}) as any;
+ assert.deepEqual(page.items.map((item:any)=>item.id),[reportId]);assert.equal(page.hasMore,false);
+ assert.equal((callAgentTool(scopedGrant(scopes,[]),'search_reports',{}) as any).items.length,0);
+ assert.throws(()=>callAgentTool(g,'get_report',{id:'synthetic-b'}));
+ assert.equal((callAgentTool(g,'get_report',{id:reportId}) as any).memberIdentityAssessment,null);
+ assert.equal(getReportDetail(user,'synthetic-b').memberId,'member-b');
+ for(const name of ['list_trends','list_reminders','list_notifications','get_report_summary']){
+  for(const memberId of ['','member-b'])assert.throws(()=>callAgentTool(g,name,{memberId}),name);
+ }
+ assert.throws(()=>callAgentTool(g,'get_document_bundle',{id:'synthetic-b',includeDetail:true}));
+ const narrow=scopedGrant(scopes,['member-a'],[],['get_document_bundle','search_reports']);
+ assert.throws(()=>callAgentTool(narrow,'get_document_bundle',{id:reportId,includeDetail:true}));
+ assert.equal((callAgentTool(narrow,'get_document_bundle',{id:reportId}) as any).detail,undefined);
+ const {notifyBackup,listBackupNotifications}=await import('../services/backup-notifications.service');
+ notifyBackup('BACKUP_FAILED');
+ const notice=listBackupNotifications(user)[0];
+ assert.ok(notice);
+ db.prepare("INSERT INTO app_notifications(id,member_id,report_id,type,title,message,severity) VALUES('synthetic-notice','member-a',?,'report_failed','t','m','warning')").run(reportId);
+ assert.deepEqual((callAgentTool(g,'list_notifications',{memberId:'member-a'}) as any[]).map(item=>item.id),['synthetic-notice']);
+ assert.throws(()=>callAgentTool(g,'update_notification',{id:notice.id,status:'archived',requestId:'synthetic-admin-notice'}));
+ assert.equal(listBackupNotifications(user).length,1);
+ assert.throws(()=>scopedGrant(['audit:read']));
+}));
+
+test('write receipts exclude clinical data on direct responses, reads, retries and browser history',()=>fixture(async()=>{
+ const {reportId}=seedReport(),g=scopedGrant(['reports:write'],['member-a'],['reports:write']);
+ const args={id:reportId,title:'synthetic-private-marker',expectedSourceVersion:getReportDetail(user,reportId).sourceVersion,requestId:'receipt-report-write'};
+ const operation=callAgentTool(g,'update_report',args) as any;
+ assert.equal(operation.status,'running');
+ const saved=await settled(g,operation.operationId);
+ assert.equal(saved.status,'succeeded');
+ assert.deepEqual(saved.result,{id:reportId,sourceVersion:getReportDetail(user,reportId).sourceVersion});
+ assert.throws(()=>callAgentTool(g,'get_report',{id:reportId}));
+ assert.deepEqual((callAgentTool(g,'update_report',args) as any).result,saved.result);
+ const history=getAgentOperation(user,operation.operationId);
+ assert.equal(history.args,null);
+ assert.deepEqual(history.result,saved.result);
+ const row=getDatabase().prepare('SELECT args_json,result_json,request_id FROM agent_operations WHERE id=?').get(operation.operationId)!;
+ assert.notEqual(row.request_id,args.requestId);
+ assert.equal(row.args_json,'{}');
+ assert.ok(!JSON.stringify(row).includes(args.title));
+ const direct=scopedGrant(['reminders:write'],['member-a'],['reminders:write']);
+ const reminder=callAgentTool(direct,'create_reminder',{memberId:'member-a',title:args.title,dueAt:'2027-01-01',requestId:'receipt-reminder-write'}) as any;
+ assert.ok(reminder.result.id);
+ assert.deepEqual(Object.keys(reminder.result),['id']);
+}));
+
+test('changes to the member set invalidate pending, saved and queued results even after widening again',()=>fixture(async()=>{
+ const scopes=['symptoms:write','reports:write','reminders:write'],directScopes=['symptoms:write','reports:write'];
+ const g=scopedGrant(scopes,['member-a','member-b'],directScopes);
+ const adjust=(memberIds:string[])=>updateAgentGrant(user,g.id,{name:'renamed',scopes,memberIds,directScopes,days:7});
+ const args={...symptom,requestId:'synthetic-retained-record'};
+ const done=callAgentTool(g,'create_symptom',args) as any;
+ const pending=callAgentTool(g,'create_reminder',{memberId:'member-a',title:'synthetic',requestId:'synthetic-retained-pending'}) as any;
+ const read=(id:string)=>callAgentTool(g,'get_operation',{operationId:id}) as any;
+ adjust(['member-b','member-a']);
+ assert.ok(read(done.operationId).result.id);
+ assert.equal(read(pending.operationId).result,null);
+ const {reportId}=seedReport(),report=getReportDetail(user,reportId);
+ const job=callAgentTool(g,'update_report',{id:reportId,title:'synthetic-change',expectedSourceVersion:report.sourceVersion,requestId:'synthetic-retained-job'}) as any;
+ adjust(['member-b']);
+ assert.equal(read(done.operationId).result,null);
+ assert.equal(getAgentOperation(user,done.operationId).result,null);
+ assert.equal(getAgentOperation(user,pending.operationId).args,null);
+ assert.equal(read(pending.operationId).status,'expired');
+ assert.equal(executeAgentOperation(user,pending.operationId).status,'expired');
+ assert.throws(()=>callAgentTool(g,'create_symptom',args));
+ adjust(['member-a','member-b']);
+ assert.equal((await settled(g,job.operationId)).status,'failed');
+ assert.equal(getReportDetail(user,reportId).title,report.title);
+ assert.equal((callAgentTool(g,'create_symptom',args) as any).result,null);
+ assert.equal(getDatabase().prepare('SELECT count(*) AS n FROM health_process_symptoms').get()!.n,1);
+ assert.equal(getDatabase().prepare("SELECT count(*) AS n FROM agent_operations WHERE grant_id=? AND (args_json<>'{}' OR result_json IS NOT NULL)").get(g.id)!.n,0);
+}));
+
+test('high impact tools require review even with direct writes and all capabilities enabled',()=>fixture(async()=>{
+ const {agentScopes}=await import('../services/agent-access.service');
+ const {agentToolDefinitions,needsAgentConfirmation,assertAgentTool,listAgentTools,findAgentTool}=await import('../services/agent-tools.service');
+ const g=scopedGrant(agentScopes,['member-a'],agentScopes.filter(scope=>scope.endsWith(':write')));
+ const restricted=scopedGrant(['reports:read'],['member-a'],[],[]);
+ const restrictedUser=agentUser(restricted),fullUser=agentUser(g);
+ const visible=listAgentTools(restricted,restrictedUser).map(tool=>tool.name);
+ for(const tool of agentToolDefinitions()){
+  assert.doesNotThrow(()=>assertAgentTool(g,tool,fullUser),tool.name);
+  if(tool.scope!=='context:read'){
+   assert.ok(!visible.includes(tool.name),tool.name);
+   assert.throws(()=>assertAgentTool({...g,toolNames:[]},tool,fullUser),tool.name);
+   for(const required of [tool.scope,...(tool.extraScopes??[])]){
+    assert.throws(()=>assertAgentTool({...g,scopes:g.scopes.filter(s=>s!==required)},tool,fullUser),tool.name);
+   }
+   if(tool.admin)assert.throws(()=>assertAgentTool(g,tool,{...fullUser,isAdmin:false}),tool.name);
+  }else{
+   assert.doesNotThrow(()=>assertAgentTool(restricted,tool,restrictedUser),tool.name);
+  }
+  if(/^(trash_|delete_|retract_)/.test(tool.name)||['change_medication','update_member','update_doctor_context','confirm_report'].includes(tool.name)){
+   assert.ok(needsAgentConfirmation(tool,{},g),tool.name);
+  }
+ }
+ const upload=findAgentTool('import_uploaded_reports');
+ assert.ok(needsAgentConfirmation(upload,{handles:['a','b']},g));
+ assert.ok(needsAgentConfirmation(upload,{handles:['a']},{...g,directScopes:['files:write']}));
+ assert.ok(needsAgentConfirmation(findAgentTool('save_indicator_view'),{action:'trash'},g));
+ const {reportId}=seedReport();
+ const pending=callAgentTool(g,'trash_report',{id:reportId,requestId:'review-trash-request'}) as any;
+ assert.equal(pending.status,'pending');
+ assert.equal(getReportDetail(user,reportId).id,reportId);
+ assert.throws(()=>executeAgentOperation(agentUser(g),pending.operationId));
+ assert.equal(executeAgentOperation(user,pending.operationId,true).status,'rejected');
+ assert.equal(getDatabase().prepare('SELECT args_json FROM agent_operations WHERE id=?').get(pending.operationId)!.args_json,'{}');
+ assert.equal(getReportDetail(user,reportId).id,reportId);
+}));
+
+test('maintenance removes legacy and expired payloads while retaining request tombstones and source files',()=>fixture(async()=>{
+ const {cleanupAgentTransfers}=await import('../services/agent-retention');
+ const db=getDatabase(),g=scopedGrant(['files:write'],['member-a'],['files:write']);
+ const result=callAgentTool(g,'create_file_upload',{memberId:'member-a',originalName:'synthetic.pdf',size:1,requestId:'synthetic-staging-maintenance'}) as any;
+ const file=db.prepare('SELECT path FROM agent_transfers WHERE id=?').get(result.result.handle)!;
+ const {writeFileSync}=await import('node:fs');
+ writeFileSync(String(file.path),'x');
+ const source=join(requireConfigForTest().storageDir,'synthetic-original');
+ writeFileSync(source,'x');
+ db.prepare("INSERT INTO agent_transfers(id,grant_id,direction,token_hash,original_name,path,size,complete,expires_at) VALUES('legacy',?,'download','x','x',?,1,1,0)").run(g.id,source);
+ cleanupAgentTransfers(Date.now()+3600001);
+ assert.equal(existsSync(String(file.path)),false);assert.ok(existsSync(source));
+ db.prepare("UPDATE agent_operations SET args_json=?,result_json=? WHERE id=?").run('{"legacy":true}','{"private":true}',result.operationId);
+ assert.equal((callAgentTool(g,'get_operation',{operationId:result.operationId}) as any).result,null);
+ assert.equal(db.prepare('SELECT args_json FROM agent_operations WHERE id=?').get(result.operationId)!.args_json,'{}');
 }));

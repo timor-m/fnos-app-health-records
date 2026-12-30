@@ -10,5 +10,10 @@ export function listAgentReceipts(userId:string,limit=50){if(!existsSync(directo
 
 export function cleanupAgentReceipts(now=Date.now()){
  if(!existsSync(directory()))return;
- for(const name of readdirSync(directory()).filter(name=>/^agentop_[a-f0-9]{32}\.json$/.test(name))){const receipt=readAgentReceipt(name.slice(0,-5));if(receipt&&receipt.status!=='running'&&receipt.createdAt<now-30*86400000)rmSync(join(directory(),name),{force:true});}
+ for(const name of readdirSync(directory()).filter(name=>/^agentop_[a-f0-9]{32}\.json$/.test(name))){
+  const receipt=readAgentReceipt(name.slice(0,-5));
+  if(!receipt||receipt.id+'.json'!==name)continue;
+  if(receipt.createdAt<now-30*86400000)rmSync(join(directory(),name),{force:true});
+  else if(receipt.result!=null)writeAgentReceipt({...receipt,result:null});
+ }
 }

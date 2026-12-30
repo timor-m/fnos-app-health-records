@@ -58,13 +58,20 @@ async function verify(mode){
   const args={memberId:member.id,name:'合成验收记录',startedAt:'2025-01-01',requestId:'built-instance-symptom-001'};
   const saved=await client.callTool({name:'create_symptom',arguments:args});assert.ok(!saved.isError);
   const operation=saved.structuredContent.data;assert.equal(operation.status,'succeeded');
+  assert.ok(operation.result.id);
+  assert.ok(!JSON.stringify(operation.result).includes(args.name));
   const detail=await client.callTool({name:'get_symptom',arguments:{id:operation.result.id}});
   assert.equal(detail.structuredContent.data.symptomId,operation.result.id);
   const retried=await client.callTool({name:'create_symptom',arguments:args});assert.equal(retried.structuredContent.data.operationId,operation.operationId);
   assert.equal((await fetch(`http://127.0.0.1:${mcpPort}/api/agent/settings`,{headers:{Authorization:'Bearer '+grant.token}})).status,local?403:404);
   assert.equal((await fetch(`http://127.0.0.1:${mcpPort}/mcp`,{method:'POST',headers:{cookie,'x-trim-userid':'1000','x-trim-isadmin':'true'}})).status,401);
   const pending=await client.callTool({name:'create_reminder',arguments:{memberId:member.id,title:'合成提醒',dueAt:'2027-01-01',requestId:'built-instance-confirm-001'}});assert.equal(pending.structuredContent.data.status,'pending');
+  assert.equal(pending.structuredContent.data.result,null);
+  const beforeDecision=await data('agent/operations/'+pending.structuredContent.data.operationId);
+  assert.ok(beforeDecision.available&&beforeDecision.args);
   await data('agent/decide','POST',{id:pending.structuredContent.data.operationId,reject:false});
+  const afterDecision=await data('agent/operations/'+pending.structuredContent.data.operationId);
+  assert.equal(afterDecision.args,null);assert.ok(afterDecision.result.id);
   assert.equal((await client.callTool({name:'get_operation',arguments:{operationId:pending.structuredContent.data.operationId}})).structuredContent.data.status,'succeeded');
   if(process.argv.includes('--codex')&&local){
    let raw='';const args=['exec','--disable','system_proxy_fallback','--ephemeral','--ignore-user-config','--skip-git-repo-check','-C',root,'-s','read-only','-c','approval_policy="never"','-c',`mcp_servers.health_records_test={url="http://127.0.0.1:${mcpPort}/mcp",bearer_token_env_var="HEALTH_MCP_TEST_TOKEN",required=true}`,'--json'];
@@ -80,6 +87,8 @@ async function verify(mode){
    console.log(JSON.stringify({mode,realAgent:true,passed:true,tools:calls.map(c=>c.tool)}));
   }
   await data('agent/grants/'+grant.id,'PUT',{name:grant.name??'合成实例验收',memberIds:[member.id],scopes:['reports:read'],toolNames:['get_report'],directScopes:[],days:7});
+  const oldOperation=await data('agent/operations/'+operation.operationId);
+  assert.equal(oldOperation.result,null);assert.equal(oldOperation.args,null);
   const narrowed=await client.callTool({name:'create_symptom',arguments:{...args,requestId:'after-scope-reduction-001'}});assert.equal(narrowed.isError,true);
   const perGrantAudit=await data('agent/audit?grantId='+grant.id);assert.ok(perGrantAudit.items.some(item=>item.tool==='grant.update'));
   const auditFirst=await data('agent/audit?grantId='+grant.id+'&page=1&pageSize=2');assert.equal(auditFirst.items.length,2);assert.ok(auditFirst.total>2);assert.ok(auditFirst.items.every(item=>item.details&&typeof item.details==='object'));

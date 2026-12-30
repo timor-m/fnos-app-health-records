@@ -1,3 +1,4 @@
+import { invalidateMemberPayloads } from './agent-retention';
 import {cleanMemberNotes,memberNotesVersion} from './member-notes';
 import {memberBackgroundVersion,cleanMemberBackground} from './member-background';
 import { getAppConfig } from "../utils/runtime-config";
@@ -283,6 +284,7 @@ export function deleteMember(user: RequestUser, memberId: string) {
   getDatabase().prepare(`
     UPDATE health_members SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?
   `).run(memberId);
+  invalidateMemberPayloads(memberId);
   audit(user, "member.delete", memberId);
   return { id: memberId, deleted: true };
 }
@@ -353,6 +355,7 @@ function writeMemberPermission(user:RequestUser,memberId:string,input:Permission
   else db.prepare(`INSERT INTO member_permissions(member_id,user_id,permission,granted_by,can_manage_sharing) VALUES(?,?,?,?,?)
    ON CONFLICT(member_id,user_id) DO UPDATE SET permission=excluded.permission,can_manage_sharing=excluded.can_manage_sharing,granted_by=excluded.granted_by,granted_at=CURRENT_TIMESTAMP`).run(memberId,userId,input.permission as string,user.id,sharing);
   assertRemainingMemberManager(memberId);
+  if(before && before.permission!==input.permission)invalidateMemberPayloads(memberId,userId);
   db.prepare('INSERT INTO member_permission_versions(member_id,version) VALUES(?,1) ON CONFLICT(member_id) DO UPDATE SET version=version+1').run(memberId);
   audit(user,'member.permission.update',memberId,{userId,before,after:{permission:input.permission,canManageSharing:sharing},source:'sharing'});
 

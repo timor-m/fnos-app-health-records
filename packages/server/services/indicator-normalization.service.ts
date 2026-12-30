@@ -21,7 +21,7 @@ import { linkedObservationUnitQuotes, type createUnitIndexReader } from "./obser
 import { unitFromResultCell } from "./measurement-units.service";
 
 export function activeIndicatorNormalizationVersion() {
-  return `indicator-normalization-p20-item-name-identity-${activeIndicatorDictionaryVersion()}`;
+  return `indicator-normalization-p21-prealbumin-units-${activeIndicatorDictionaryVersion()}`;
 }
 
 function normalizationVersion() {
@@ -1198,6 +1198,8 @@ export function convertUnit(canonicalKey: string, value: number, fromUnit: strin
   fromUnit = normalizeUnit(fromUnit);
   toUnit = normalizeUnit(toUnit);
   if (value === null || !fromUnit || !toUnit || fromUnit === toUnit) return value;
+  if (canonicalKey === "liver_prealbumin" && fromUnit === "mg/dL" && toUnit === "mg/L") return value * 10;
+  if (canonicalKey === "liver_prealbumin" && fromUnit === "mg/L" && toUnit === "mg/dL") return value / 10;
   // 1 microgram per millilitre equals 1 milligram per litre. Retain the original unit.
   if(canonicalKey==='laboratory_cholic_acid' &&
     ((/^[μu]g\/ml$/i.test(fromUnit)&&toUnit==='mg/L') ||

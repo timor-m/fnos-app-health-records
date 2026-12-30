@@ -167,7 +167,6 @@ async function installOcr() {
   runtimeMessage.value = "";
   try {
     ocr.value = await request<OcrStatus>("ocr/install", { method: "POST" });
-    runtimeMessage.value = "OCR 环境正在后台安装，完成后队列会自动开始处理";
     syncStatusPolling();
   } catch (error) {
     runtimeMessage.value = error instanceof Error ? error.message : "OCR 环境安装启动失败";
@@ -307,6 +306,7 @@ onActivated(syncStatusPolling);
 </span></pre>
       </section>
       <p v-if="runtimeMessage" class="runtime-message">{{ runtimeMessage }}</p>
+      <p v-else-if="ocr?.installing" class="runtime-message">OCR 环境正在后台安装，完成后队列会自动开始处理</p>
     </section>
   </section>
 </template>

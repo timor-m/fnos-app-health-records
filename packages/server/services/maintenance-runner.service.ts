@@ -1,3 +1,4 @@
+import { cleanupAgentOperations, cleanupAgentTransfers } from './agent-retention';
 import { backupSnapshotActive } from '../utils/backup-state';
 import {createReportReferenceRuleReader,deriveReviewedDisplayFlag} from './observation-reference-rules.service';
 import {purgeExpiredHealthProcesses} from './health-process-trash.service';
@@ -204,6 +205,8 @@ export async function runMaintenanceCycle() {
   maintenanceRunning(true);
   let gcFinished = false;
   try {
+    cleanupAgentOperations();
+    cleanupAgentTransfers();
     const indicatorNormalization = runIndicatorDictionaryBackfillIfNeeded();
     const observationDisplayFlags = runObservationDisplayFlagBackfillIfNeeded();
     const duplicateOperations = recoverTimedOutDuplicateReportOperations(duplicateOperationTimeoutMinutes());

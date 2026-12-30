@@ -19,6 +19,8 @@ export type ProcessingDiagnosticReasonCode =
   | "OCR_LOW_QUALITY"
   | "AI_CALL_FAILED"
   | "AI_INVALID_OUTPUT"
+  | "AI_NO_VERIFIED_OBSERVATIONS"
+  | "AI_NO_VERIFIED_MEDICATIONS"
   | "AI_TRUNCATED_OUTPUT"
   | "AI_PARTIAL_RESULT"
   | "TABLE_STRUCTURE_UNRELIABLE"
@@ -282,7 +284,7 @@ function addReason(
 
 function failureReasonCode(code: string | null) {
   if (!code) return "AI_CALL_FAILED" as const;
-  if (["AI_INVALID_JSON", "AI_EMPTY_RESPONSE", "AI_EMPTY_RESULT", "AI_NO_VERIFIED_OBSERVATIONS", "AI_NO_VERIFIED_MEDICATIONS"].includes(code)) return "AI_INVALID_OUTPUT" as const;
+  if (["AI_INVALID_JSON", "AI_EMPTY_RESPONSE", "AI_EMPTY_RESULT"].includes(code)) return "AI_INVALID_OUTPUT" as const;
   if (code === "AI_OUTPUT_TRUNCATED") return "AI_TRUNCATED_OUTPUT" as const;
   return "AI_CALL_FAILED" as const;
 }
@@ -449,9 +451,19 @@ export function buildProcessingJobDiagnostics(
   }
 
   if (job.jobType === "ai_extract") {
-    for (const attempt of attemptRows.filter((item) => item.status === "failed")) {
+    // Final evidence checks run after the AI calls, including any format retries.
+    const finalCode = job.errorCode;
+    const verificationFailed = job.status === "failed" &&
+      (finalCode === "AI_NO_VERIFIED_OBSERVATIONS" || finalCode === "AI_NO_VERIFIED_MEDICATIONS");
+    if (verificationFailed) {
+      addReason(reasons, finalCode, "error", finalCode === "AI_NO_VERIFIED_OBSERVATIONS"
+        ? "未提取到可核实的指标，请核对原件清晰度、页面方向和表格列后重试"
+        : "未提取到可核实的药品明细，请对照原件核对识别文字后重试");
+    }
+    const failedAttempts = attemptRows.filter((item) => item.status === "failed");
+    for (const attempt of failedAttempts) {
       const code = failureReasonCode(attempt.errorCode);
-      const recovered = job.status === "completed";
+      const recovered = job.status === "completed" || verificationFailed;
       const message = code === "AI_INVALID_OUTPUT"
         ? "AI 曾返回空内容或非标准 JSON，系统已记录格式异常"
         : code === "AI_TRUNCATED_OUTPUT"
@@ -459,8 +471,8 @@ export function buildProcessingJobDiagnostics(
           : "AI 调用曾失败，系统已记录调用异常";
       addReason(reasons, code, recovered ? "info" : "error", message);
     }
-    if (job.status === "failed" && !attemptRows.some((attempt) => attempt.status === "failed")) {
-      const code = failureReasonCode(job.errorCode);
+    if (job.status === "failed" && !verificationFailed && !failedAttempts.length) {
+      const code = failureReasonCode(finalCode);
       addReason(reasons, code, "error", code === "AI_INVALID_OUTPUT"
         ? "AI 最终输出为空或不符合标准 JSON 结构"
         : code === "AI_TRUNCATED_OUTPUT"

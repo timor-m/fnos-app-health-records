@@ -6,7 +6,7 @@ import { assertBodySize, defineEventHandler } from 'h3';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { authenticateAgent, agentSettings, agentUser } from './agent-access.service';
+import { authenticateAgent, agentSettings, agentUser, loadAgentGrant } from './agent-access.service';
 import { listAgentTools } from './agent-tools.service';
 import { callAgentTool } from './agent-operation.service';
 const requests=new Map<string,{since:number;count:number}>();
@@ -29,7 +29,13 @@ export const handleAgentMcp=defineEventHandler(async event=>{
   const offset=Number(cursor??0);writeAgentAudit(grant.id,'mcp.tools.list','succeeded',{event:'discovery',mode:'read',scope:'context:read',durationMs:Date.now()-started});return {tools:tools.slice(offset,offset+50),...(offset+50<tools.length?{nextCursor:String(offset+50)}:{})};
  });
  server.setRequestHandler(CallToolRequestSchema,async request=>{
-  try{const result=await callAgentTool(grant,request.params.name,request.params.arguments??{});const data={data:protectAgentOutput(grant,result)};return {content:[{type:'text',text:JSON.stringify(data)}],structuredContent:data};}
+  try{
+   const result=await callAgentTool(grant,request.params.name,request.params.arguments??{});
+   const live=loadAgentGrant(grant.id);
+   if(JSON.stringify(live)!==JSON.stringify(grant))throw new Error('连接授权已变更');
+   const data={data:protectAgentOutput(live,result)};
+   return {content:[{type:'text',text:JSON.stringify(data)}],structuredContent:data};
+  }
   catch(error){const status=error&&typeof error==='object'&&'statusCode'in error?Number(error.statusCode):500;return {isError:true,content:[{type:'text',text:status<500&&error instanceof Error?error.message:'操作未完成，请检查状态或联系管理员'}]};}
  });
  const transport=new WebStandardStreamableHTTPServerTransport({enableJsonResponse:true});

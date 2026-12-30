@@ -2,11 +2,6 @@ import { listAgentAudit, parseAgentLogPage } from '../../../services/agent-audit
 import { agentClientSetupScript, agentConnectionGuide, agentClientManifest, agentGuide, agentUpdateScript } from '../../../services/agent-client-setup.service';
 import { isAdministrator } from '../../../domain/request-user';
 import { getAppConfig } from '../../../utils/runtime-config';
-import { readFileSync } from 'node:fs';
-import { agentUploadedFile } from '../../../services/agent-file.service';
-import { loadAgentGrant } from '../../../services/agent-access.service';
-import { detectUploadType } from '../../../services/upload.service';
-import { getDatabase } from '../../../database/client';
 import { getQuery } from 'h3';
 import { agentToolDefinitions } from '../../../services/agent-tools.service';
 import { defineEventHandler, getRouterParam, readBody } from 'h3';
@@ -30,17 +25,6 @@ export default defineEventHandler(async event=>{
   if(path==='guide')return new Response(await agentConnectionGuide(),{headers:{'content-type':'text/markdown; charset=utf-8','cache-control':'no-store'}});
   if(path==='grants')return ok(listAgentGrants(user));
   if(path==='operations'){const query=getQuery(event);return ok(listAgentOperations(user,typeof query.grantId==='string'?query.grantId:undefined,parseAgentLogPage(query)));}
-  const preview=path?.match(/^operations\/(agentop_[a-f0-9]{32})\/attachments\/(transfer_[a-f0-9]{32})$/);
-  if(preview){
-   const operation=getAgentOperation(user,preview[1]);
-   if(!operation.available||!['create_feedback','reply_feedback'].includes(String(operation.tool))||!operation.args?.attachmentHandles?.includes(preview[2]))agentError('附件不可用',404);
-   const grant=loadAgentGrant(String('grant_id'in operation?operation.grant_id:'')),file=agentUploadedFile(grant,preview[2],operation.args.memberId);
-   if(file.size>10*1024*1024)agentError('反馈附件超过 10 MB',413);
-   const bytes=readFileSync(file.sourcePath),type=detectUploadType(bytes);
-   if(!type||!['image/jpeg','image/png','image/webp','application/pdf'].includes(type.mimeType))agentError('附件格式不支持',415);
-   return new Response(bytes,{headers:{'content-type':type.mimeType,'cache-control':'no-store','x-content-type-options':'nosniff','content-disposition':type.kind==='pdf'?'attachment; filename="attachment.pdf"':'inline'}});
-  }
-
   if(path?.startsWith('operations/'))return ok(getAgentOperation(user,path.slice(11)));
  }
  const body:any=await readBody(event)??{};

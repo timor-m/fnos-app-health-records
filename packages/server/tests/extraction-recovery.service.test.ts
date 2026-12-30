@@ -42,6 +42,22 @@ function old(db:ReturnType<typeof getDatabase>,id:string,name:string,value:strin
     .run(id,name,value,Number(value),unit,JSON.stringify([{pageNumber:1,quote}]));
 }
 
+test('a symptom note retains its original description without extracting the creation time or inventing measurements',async()=>{
+  const body=['病情描述','合成记录正文。','体温情况','合成叙述，无独立读数。'];
+  await withReport(['创建时间： | 2026-01-02 09:30 星期五',...body,'检查报告','另一章节的原文。'],async db=>{
+    db.prepare("UPDATE app_settings SET value_json='{\"extractionDepth\":\"detailed\"}' WHERE setting_key='ai.provider'").run();
+    const output=await executeAiExtractionPlan('ai','report',async()=>result([one('体温','36.5','℃','合成叙述')]));
+    assert.equal(output.result.recovery?.measurementCandidates,0);
+    assert.equal(output.result.recovery?.supplementUnits,0);
+    persistAiExtraction('report','ai',output.result,output.inputCharacters);
+    const detail=getReportDetail(user,'report');
+    assert.equal(detail.status,'ready');
+    assert.equal(detail.summary,['【第 1 页 · 病情描述】',...body].join('\n'));
+    assert.equal(detail.observations.length,0);
+    assert.equal(listTrendSeries(user,'member').length,0);
+  });
+});
+
 test('existing detailed mode can supplement omissions while healthy overview results make no extra calls',async()=>{
   const first='合成指标甲 1.2 mmol/L 参考范围 1.0-20.0',second='血小板计数 205 10^9/L 参考范围 125-350';
   await withReport(['检验报告',first,second],async()=>{

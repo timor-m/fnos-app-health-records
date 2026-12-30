@@ -11,6 +11,8 @@ const processingCodeLabels: Record<string, string> = {
   AI_PROCESS_APPLY_FAILED: "历程结果保存失败",
   AI_CALL_FAILED: "AI 调用失败",
   AI_INVALID_OUTPUT: "AI 输出格式异常",
+  AI_NO_VERIFIED_OBSERVATIONS: "未提取到可核实的指标",
+  AI_NO_VERIFIED_MEDICATIONS: "未提取到可核实的药品明细",
   AI_TRUNCATED_OUTPUT: "AI 输出被截断",
   AI_PARTIAL_RESULT: "部分结果被证据校验拒绝",
   TABLE_STRUCTURE_UNRELIABLE: "表格结构识别不完整",

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { AgentSettings } from './agent-access.service';
-export const agentGuideVersion = '5';
+export const agentGuideVersion = '6';
 export const agentUpdaterVersion = '1';
 export const agentOnboardingProtocol = 1;
 const shellQuote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
@@ -185,7 +185,8 @@ capabilityRevision 变化时刷新分页工具发现；新增工具仍需用户�
 
 - 默认只读。写操作使用稳定的 requestId；重试相同参数时沿用原 requestId，避免重复记录。
 - pending：把返回的 confirmationUrl 交给用户在应用确认；不要代填密钥或绕过确认。running：用 get_operation 查询，再查询返回的业务任务。unknown：先核对实际结果，不换 requestId 重做。
-- 查询报告和指标用 search_reports、get_report。新增报告通过 create_file_upload、二进制 PUT 和 import_uploaded_reports 进入应用解析流程。仅按用户要求编辑单项指标。
+- 写入回执仅提供必要编号、版本等信息。详情通过已授权的读取工具查询。权限变化后旧操作仅保留状态，请核对业务结果后再决定是否重新提交。
+- 查询报告和指标用 search_reports、get_report。新增报告通过 create_file_upload、二进制 PUT 和 import_uploaded_reports 进入应用解析流程。上传前重新查询时使用最新传输凭证。批量导入、移入回收站、调整用药和修改成员资料需应用确认。仅按用户要求编辑单项指标。
 - 以当前连接的工具列表为准。原件核对、AI 任务和系统设置请在应用内完成。不要通过扩权或循环写入绕过操作限制。
 - 不在日志或接入示例中记录档案内容、文件句柄和凭据。
 

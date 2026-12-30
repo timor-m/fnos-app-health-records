@@ -784,6 +784,8 @@ export function listReports(
   const cursorSortDate = cursor?.sortDate ?? null;
 
   const where = ["(? IS NULL OR r.member_id = ?)"];
+  // An unfiltered search still belongs to the connection, including before pagination.
+  if (user.agentMemberIds) where.push(memberAccessSql(user, "r.member_id"));
   const params: Array<string | number | null> = [
     user.id,
     memberId || null,
@@ -910,7 +912,7 @@ export function getReportSummaryStats(user: RequestUser, memberId?: string) {
       latestReportIssuedAt: null,
     };
   }
-  if (memberId) assertMemberAccess(user, memberId);
+  if (memberId || user.agentMemberIds) assertMemberAccess(user, memberId ?? "");
   const row = getDatabase()
     .prepare(
       `
@@ -1266,6 +1268,7 @@ export function getReportDetail(
     if (exists) assertMemberAccess(user, exists.memberId);
     throw createError({ statusCode: 404, statusMessage: "报告不存在" });
   }
+  assertMemberAccess(user, row.memberId);
   const pageSourceSpaces = new Map<string,{sha256:string;readingRotation:number}>();
   const pages = getDatabase()
     .prepare(
@@ -1836,7 +1839,8 @@ export function getReportDetail(
     ...(options.includeDuplicateCandidates === false ? {duplicateCandidatesPending: row.status === 'needs_review'} : {}),
     duplicatePause: getDuplicatePause(reportId),
     duplicateVerification: getDuplicateVerification(reportId),
-    memberIdentityAssessment: assessReportMemberIdentity(user, reportId),
+    // Reassignment suggestions compare identities across the account and are app-only.
+    memberIdentityAssessment: user.agentMemberIds ? null : assessReportMemberIdentity(user, reportId),
     pageAppend: (() => {
       const batch = getDatabase().prepare(`SELECT base_version AS originalRevision,result_version AS recognizedRevision,state,job_id AS jobId FROM report_page_appends WHERE report_id=? AND published=1 ORDER BY rowid DESC LIMIT 1`).get(reportId) as {originalRevision:number;recognizedRevision:number|null;state:string;jobId:string|null}|undefined;
       if (!batch) return undefined;
@@ -5109,7 +5113,7 @@ function activeTrendCatalog(readOnly = false) {
 
 export function listTrendSeries(user: RequestUser, memberId?: string) {
   if (!user.authenticated) return [];
-  if (memberId) assertMemberAccess(user, memberId);
+  if (memberId || user.agentMemberIds) assertMemberAccess(user, memberId ?? "");
   return computeTrendSeries({memberId, userId: user.id});
 }
 
@@ -6238,7 +6242,7 @@ export function updateTrendPin(
 
 export function listReminders(user: RequestUser, memberId?: string, process?:HealthProcessDetail) {
   if (!user.authenticated) return [];
-  if (memberId) assertMemberAccess(user, memberId);
+  if (memberId || user.agentMemberIds) assertMemberAccess(user, memberId ?? "");
   if(process&&process.memberId!==memberId)throw createError({statusCode:403,statusMessage:'历程所属成员不一致'});
   const db=getDatabase();
   // Resolve anchor precedence exactly as reminderRecordContext does, before loading other members' plans.
@@ -6395,7 +6399,7 @@ export function updateReminderStatus(
 
 export function listAppNotifications(user: RequestUser, memberId?: string) {
   if (!user.authenticated) return [];
-  if (memberId) assertMemberAccess(user, memberId);
+  if (memberId || user.agentMemberIds) assertMemberAccess(user, memberId ?? "");
   const reportNotifications = getDatabase()
     .prepare(
       `
@@ -6412,6 +6416,7 @@ export function listAppNotifications(user: RequestUser, memberId?: string) {
   `,
     )
     .all(user.id, memberId || null, memberId || null);
+  if (user.agentMemberIds) return reportNotifications;
   return [...reportNotifications, ...listFeedbackNotifications(user), ...listBackupNotifications(user)].sort((a, b) =>
     Number(b.status === 'unread') - Number(a.status === 'unread') || String(b.createdAt).localeCompare(String(a.createdAt)));
 }
@@ -6423,8 +6428,8 @@ export function updateAppNotificationStatus(
 ) {
   if (!["unread", "read", "archived"].includes(status))
     throw createError({ statusCode: 400, statusMessage: "通知状态无效" });
-  if (notificationId.startsWith('backup_notice_')) return updateBackupNotification(user, notificationId, status);
-  if (notificationId.startsWith('feedback_notice_')) return updateFeedbackNotification(user, notificationId, status);
+  if (!user.agentMemberIds && notificationId.startsWith('backup_notice_')) return updateBackupNotification(user, notificationId, status);
+  if (!user.agentMemberIds && notificationId.startsWith('feedback_notice_')) return updateFeedbackNotification(user, notificationId, status);
   const notification = getDatabase()
     .prepare("SELECT member_id AS memberId FROM app_notifications WHERE id = ?")
     .get(notificationId) as { memberId: string } | undefined;
@@ -8535,7 +8540,7 @@ function restoreBackupFromArchive(user:RequestUser,archivePath:string,backupId:s
    staged.prepare("DELETE FROM app_settings WHERE setting_key='agent.settings'").run();
    if(staged.prepare("SELECT 1 FROM sqlite_master WHERE name='agent_grants' AND type='table'").get()) {
     staged.prepare('UPDATE agent_grants SET revoked_at=?').run(Date.now());
-    staged.prepare("UPDATE agent_operations SET status='expired',result_json=NULL WHERE status='pending'").run();
+    staged.prepare("UPDATE agent_operations SET args_json='{}',result_json=NULL,status=CASE WHEN status='pending' THEN 'expired' ELSE status END").run();
    }
    preserveFeedbackInstallation(staged,getDatabase());identityRebind=rebindRestoredAdministrator(user,credential,plan.strategy,plan.identitySubject,staged,plan.accessPolicy==='admin_takeover');} finally {staged.close();}
   atomicStorageJson(journal,{version:1,safetyBackupId:safetyBackup.id,rollbackRoot,phase:'switching'});

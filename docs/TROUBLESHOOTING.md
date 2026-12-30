@@ -41,6 +41,8 @@ docker compose exec health-records sh -c 'ls -la /reports | head'
 
 **OCR 安装失败**：在“我的 -> 运行与识别”查看 Python、后端、模型和安装日志。常见原因是 Python/venv/pip 不可用、无法访问 Python 包源、架构没有对应 wheel、磁盘空间不足或数据目录不可写。
 
+如果日志中同时出现 `NumPy` 和 `X86_V2`，说明系统提供的 CPU 指令集不满足该版本的要求。更换下载源仍可能安装同一版本。请升级应用后，在“我的 → 运行与识别”重新点击“安装 OCR 环境”。若仅表格增强安装失败，点击“升级 OCR · 表格增强”即可。无需删除应用数据或手动修改系统 Python。
+
 **PDF 清晰但指标缺失**：部分 PDF 只有不完整的文字层。应用会按页补充高清 OCR；可在报告处理详细日志中确认页面是否执行文字层与 OCR 合并，之后重试 OCR+AI。
 
 **Ollama 无法连接**：Docker 不要填写 `127.0.0.1`，应使用 `host.docker.internal` 或 Ollama 所在机器的局域网 IP。确认 Ollama 监听地址、防火墙和模型名称正确。`qwen2.5:7b` 应填写在文本模型栏，API Key 可以留空；首次测试前建议运行 `ollama run qwen2.5:7b`，避免模型冷启动被误判为不可用。

@@ -1,4 +1,4 @@
-import { cancelAgentGrantTransfers } from './agent-transfer-state';
+import { invalidateAgentPayloads } from './agent-retention';
 import { assertAccountCanLoseAccess } from "./member.service";
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { createError, getRequestIP, setCookie, deleteCookie, type H3Event } from "h3";
@@ -58,7 +58,7 @@ export function localAuthSetupRequired() {
 
 function revokeExternalGrants(userId:string){
  const db=getDatabase();
- if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_grants'").get()){const grants=db.prepare('SELECT id FROM agent_grants WHERE user_id=? AND revoked_at IS NULL').all(userId);db.prepare('UPDATE agent_grants SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').run(Date.now(),userId);for(const grant of grants)cancelAgentGrantTransfers(String(grant.id));}
+ if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_grants'").get()){const grants=db.prepare('SELECT id FROM agent_grants WHERE user_id=? AND revoked_at IS NULL').all(userId);db.prepare('UPDATE agent_grants SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').run(Date.now(),userId);for(const grant of grants)invalidateAgentPayloads(String(grant.id));}
 }
 
 export function bootstrapLocalAdministrator() {

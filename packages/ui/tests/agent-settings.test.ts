@@ -34,7 +34,7 @@ it('starts as a grant list with an add button and no inline editor, logs or perm
 });
 it('creates a scoped grant in a dialog and shows its Token only until the success dialog closes', async () => {
   const page = render(); await flushPromises(); const trigger = button(page, '新增授权'); trigger.element.focus(); await trigger.trigger('click'); await flushPromises();
-  expect(dialog().text()).toContain('新增授权'); expect(dialog().text()).toContain('不受所选成员限制'); expect(dialog().text()).toContain('无需逐次确认'); expect(dialog().findAll('select')).toHaveLength(0); expect(dialog().findAll('.form-select-trigger')).toHaveLength(1);
+  expect(dialog().text()).toContain('新增授权'); expect(dialog().text()).not.toContain('不受所选成员限制'); expect(dialog().text()).toContain('无需逐次确认'); expect(dialog().findAll('select')).toHaveLength(0); expect(dialog().findAll('.form-select-trigger')).toHaveLength(1);
   await dialog().get('input[maxlength="80"]').setValue('合成新连接'); await dialog().get('input[value="synthetic-member"]').setValue(true); await dialog().get('input[value="reports:read"]').setValue(true);
   await dialog().get('form').trigger('submit'); await flushPromises();
   const call = mock.request.mock.calls.find(([path, init]) => path === 'agent/grants' && init?.method === 'POST');
@@ -199,6 +199,7 @@ it('selects permissions without enabling direct execution and clears stale direc
 it('selecting all permissions also selects currently available tools that an edited grant had excluded', async () => {
   mock.grants = [{ ...grant(), scopes: ['reports:read', 'reports:write'], toolNames: ['get_report'] }];
   const page = render(); await flushPromises(); await button(page, '调整授权范围').trigger('click'); await flushPromises();
+  expect(dialog().text()).toContain('待确认操作和临时上传将失效');
   expect(dialog().get('[aria-label="全选权限"]').text()).toBe('全选');
   await dialog().get('[aria-label="全选权限"]').trigger('click'); await dialog().get('form').trigger('submit'); await flushPromises();
   const call = mock.request.mock.calls.find(([path, init]) => path === 'agent/grants/synthetic-grant' && init?.method === 'PUT');

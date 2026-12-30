@@ -35,6 +35,15 @@ it('includes only known failure labels and never raw errors or untrusted report 
  expect(buildReportFeedbackDescription({...input,jobsLoaded:false})).toContain('本次未附任务统计');
 });
 
+it.each([
+ ['AI_NO_VERIFIED_OBSERVATIONS','未提取到可核实的指标'],
+ ['AI_NO_VERIFIED_MEDICATIONS','未提取到可核实的药品明细'],
+])('explains %s without suggesting an output format error',(errorCode,label)=>{
+ const text=buildReportFeedbackDescription({pageCount:1,reportStatus:'failed',savedIndicators:0,trendIndicators:0,reviewIndicators:0,jobsLoaded:true,jobs:[{jobType:'ai_extract',status:'failed',errorCode}]});
+ expect(text).toContain(label);
+ expect(text).not.toContain('AI 输出格式异常');
+});
+
 it('distinguishes failed recognition from unfinished, archived and unrelated tasks',()=>{
  expect(hasReportRecognitionFailure('failed',[])).toBe(true);
  expect(hasReportRecognitionFailure('ready',[{jobType:'ai_extract',status:'failed'}])).toBe(true);

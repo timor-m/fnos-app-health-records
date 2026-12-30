@@ -122,11 +122,9 @@
     },
     {
       "route": "audit.get",
-      "tools": [
-        "list_record_audit"
-      ],
-      "kind": "tools",
-      "note": "对应现有业务服务；文件、HEAD、SSE 使用句柄或分页任务查询。"
+      "tools": [],
+      "kind": "application_only",
+      "note": "账号级审计仅在应用内查看。"
     },
     {
       "route": "auth/accounts/displayname.put",
@@ -706,6 +704,12 @@
       "tools": [],
       "kind": "application_only",
       "note": "仅在应用内操作。"
+    },
+    {
+      "route": "jobs/[id]/original-preview.get",
+      "tools": [],
+      "kind": "application_only",
+      "note": "原件预览仅在应用内查看。"
     },
     {
       "route": "jobs/[id]/retry.post",

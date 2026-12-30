@@ -2478,7 +2478,7 @@ function stripChartAxisTicks(text: string) {
 const metadataCellLabelPattern =
   /^(?:[一-鿿]{0,8}(?:日期|时间|编号|部位|姓名|性别|年龄|民族|婚姻|职业|科室|病区|床号|医生|医师|医院|仪器|方法|样本|标本|条码))\s*[:：]?\s*[^|｜]{0,30}$/;
 const metadataCellValuePattern =
-  /^(?:\d{4}[-/.年]\d{1,2}(?:[-/.月]\d{1,2}日?)?(?:\s*\d{1,2}[:：]\d{2}(?:[:：]\d{2})?)?|\d{1,2}[:：]\d{2}(?:[:：]\d{2})?|\d{1,3}\s*岁|男|女|男性|女性|\d+\s*\/\s*\d+)$/;
+  /^(?:\d{4}[-/.年]\d{1,2}(?:[-/.月]\d{1,2}日?)?(?:\s*\d{1,2}[:：]\d{2}(?:[:：]\d{2})?)?(?:\s*(?:星期|周)[一二三四五六日天])?|\d{1,2}[:：]\d{2}(?:[:：]\d{2})?|\d{1,3}\s*岁|男|女|男性|女性|\d+\s*\/\s*\d+)$/;
 const timestampMetadataCellPattern =
   /^(?:采样|检测|检查|测定|报告|打印)?时间\s*[:：]?\s*\d{4}[-/.年]\d{1,2}(?:[-/.月]\d{1,2}日?)?(?:\s*\d{1,2}[:：]\d{2}(?:[:：]\d{2})?)?$/;
 const labelOnlyResidualCellPattern =
@@ -2526,7 +2526,10 @@ function isTimestampLabelOnlyRow(cells: string[]) {
 
 function isMetadataRow(text: string) {
   const cells = splitTableCells(text).filter(Boolean);
-  if (cells.length < 2) return false;
+  if (cells.length < 2) {
+    const timestamp = /^(?:创建|记录)时间\s*[:：]\s*(\d{4}.+)$/.exec(text);
+    return !!timestamp && metadataCellValuePattern.test(timestamp[1]);
+  }
   if (cells.length === 2
     && /^(?:报告(?:单)?号|报告编号|检验单号|检查单号|样本编号|标本编号|条码号)\s*[:：]?$/.test(cells[0])
     && businessNumberOnlyPattern.test(cells[1])) return true;

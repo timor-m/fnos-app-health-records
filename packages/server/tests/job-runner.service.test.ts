@@ -2847,7 +2847,7 @@ test('completed bounded recovery withdraws unverified old values without republi
   });
 });
 
-test('completed quality review with no usable first result stops without automatically requeuing the task',async()=>{
+for (const formatRetry of [false,true]) test(`failed observation verification reports the final cause without requeuing (format retry: ${formatRetry})`,async()=>{
   await withDatabase(async()=>{
     saveAiSettings({enabled:true,baseUrl:'https://ai.example.test/v1',textModel:'synthetic',apiKey:'test-secret'});
     const upload=createUpload(manager,'runner-member',[{originalName:'synthetic-quality.png',data:pngBytes()}]);
@@ -2855,13 +2855,25 @@ test('completed quality review with no usable first result stops without automat
       {ok:true,engine:'synthetic',lines:[{id:'source',text:'合成检验项目 参考范围 0-9',confidence:.99,box:[0,0,400,20]}]};
     await processNextJob(worker);await processNextJob(worker);
     const db=getDatabase();
-    const ai:AiExecutor=async()=>({...normalizeAiExtraction({observations:[{
-      itemName:'合成检验项目',resultText:'123',numericValue:123,unit:'U/L',evidence:[{pageNumber:1,quote:'合成检验项目 123'}]
-    }]}),provider:'synthetic',model:'synthetic',promptVersion:'synthetic',rawResponseJson:'{}',promptTokens:1,completionTokens:1,elapsedMs:1});
+    let failOnce = formatRetry;
+    const ai:AiExecutor=async()=>{
+      if (failOnce) {
+        failOnce = false;
+        throw Object.assign(new Error('synthetic invalid JSON'),{code:'AI_INVALID_JSON'});
+      }
+      return {...normalizeAiExtraction({observations:[{
+        itemName:'合成检验项目',resultText:'123',numericValue:123,unit:'U/L',evidence:[{pageNumber:1,quote:'合成检验项目 123'}]
+      }]}),provider:'synthetic',model:'synthetic',promptVersion:'synthetic',rawResponseJson:'{}',promptTokens:1,completionTokens:1,elapsedMs:1};
+    };
     await assert.rejects(processNextJob(worker,ai),{code:'AI_NO_VERIFIED_OBSERVATIONS'});
-    const job=db.prepare("SELECT status,attempts,error_code,next_retry_at FROM processing_jobs WHERE report_id=? AND job_type='ai_extract'").get(upload.reportId);
+    const job=db.prepare("SELECT id,status,attempts,error_code,next_retry_at FROM processing_jobs WHERE report_id=? AND job_type='ai_extract'").get(upload.reportId);
     assert.equal(job?.error_code,'AI_NO_VERIFIED_OBSERVATIONS');
     assert.equal(job?.status,'failed');assert.equal(job?.attempts,1);assert.equal(job?.next_retry_at,null);
+    const {reasons}=getProcessingJobEventDetail(manager,String(job.id)).diagnostics;
+    assert.equal(reasons.find(reason=>reason.code==='AI_INVALID_OUTPUT')?.severity,formatRetry?'info':undefined);
+    const errors = reasons.filter(reason=>reason.severity==='error');
+    assert.deepEqual(errors.map(reason=>reason.code),['AI_NO_VERIFIED_OBSERVATIONS']);
+    assert.match(errors[0].message,/可核实的指标/);
     assert.equal(await processNextJob(worker,ai),false);
   });
 });
@@ -2875,8 +2887,11 @@ test('empty dispensing extraction stops once without an automatic AI retry',asyn
     await processNextJob(worker);await processNextJob(worker);
     const ai:AiExecutor=async()=>({...normalizeAiExtraction({reportType:'prescription'}),provider:'synthetic',model:'synthetic',promptVersion:'synthetic',rawResponseJson:'{}',promptTokens:1,completionTokens:1,elapsedMs:1});
     await assert.rejects(processNextJob(worker,ai),{code:'AI_NO_VERIFIED_MEDICATIONS'});
-    const job=getDatabase().prepare("SELECT status,attempts,next_retry_at FROM processing_jobs WHERE report_id=? AND job_type='ai_extract'").get(upload.reportId);
+    const job=getDatabase().prepare("SELECT id,status,attempts,next_retry_at FROM processing_jobs WHERE report_id=? AND job_type='ai_extract'").get(upload.reportId);
     assert.equal(job?.status,'failed');assert.equal(job?.attempts,1);assert.equal(job?.next_retry_at,null);
+    const {reasons}=getProcessingJobEventDetail(manager,String(job.id)).diagnostics;
+    assert.ok(reasons.some(reason=>reason.code==='AI_NO_VERIFIED_MEDICATIONS' && reason.severity==='error' && reason.message.includes('可核实的药品明细')));
+    assert.ok(!reasons.some(reason=>reason.code==='AI_INVALID_OUTPUT'));
     assert.equal(await processNextJob(worker,ai),false);
   });
 });

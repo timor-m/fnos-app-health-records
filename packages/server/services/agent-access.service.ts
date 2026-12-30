@@ -1,10 +1,10 @@
 import { agentToolCatalog } from './agent-tool-catalog';
-import { cancelAgentGrantTransfers } from './agent-transfer-state';
+import { cleanupAgentTransfers, invalidateAgentPayloads } from './agent-retention';
 import { getAppConfig } from '../utils/runtime-config';
 import { getDeploymentIdentity } from '../utils/deployment-identity';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createError } from 'h3';
-import { getDatabase } from '../database/client';
+import { getDatabase, runInTransaction } from '../database/client';
 import type { RequestUser } from '../domain/request-user';
 import { isAdministrator } from '../domain/request-user';
 import { assertMemberAccess, isUsableMemberAccount, requireAuthenticated } from './member.service';
@@ -14,7 +14,7 @@ export function agentError(message:string,statusCode=400):never {throw createErr
 export type AgentSettings={enabled:boolean;listenMode:'local'|'lan';listenPort:number;publicUrl:string;consoleUrl:string};
 export type AgentGrant={id:string;userId:string;name:string;memberIds:string[];scopes:string[];directScopes:string[];toolNames:string[];expiresAt:number};
 export const agentScopeDomains=['members','reports','measurements','symptoms','medications','vaccinations','processes','trends','reminders','notifications'] as const;
-export const agentScopes=[...agentScopeDomains.flatMap(domain=>[`${domain}:read`,`${domain}:write`]),'identity:read','overview:read','records:read','maintenance:read','audit:read','files:write','trash:read'];
+export const agentScopes=[...agentScopeDomains.flatMap(domain=>[`${domain}:read`,`${domain}:write`]),'identity:read','overview:read','records:read','maintenance:read','files:write','trash:read'];
 // Intersect persisted snapshots with the current catalog. Never replace a removed tool by a new one.
 function currentScopes(json:unknown):string[]{return JSON.parse(String(json)).filter((scope:string)=>agentScopes.includes(scope));}
 function currentTools(json:unknown):string[]{
@@ -76,10 +76,30 @@ export function createAgentGrant(user:RequestUser,input:GrantInput){
 export function updateAgentGrant(user:RequestUser,id:string,input:Parameters<typeof createAgentGrant>[1]){
  requireAuthenticated(user);const db=getDatabase(),existing=db.prepare('SELECT * FROM agent_grants WHERE id=? AND user_id=? AND revoked_at IS NULL AND expires_at>?').get(id,user.id,Date.now());if(!existing)agentError('连接不存在、已撤销或已过期',404);
  const {direct,toolNames}=validateGrantPolicy(user,input);
- db.prepare('UPDATE agent_grants SET name=?,member_ids_json=?,scopes_json=?,direct_scopes_json=?,tools_json=? WHERE id=? AND user_id=?').run(input.name.trim(),JSON.stringify([...new Set(input.memberIds)]),JSON.stringify([...new Set(input.scopes)]),JSON.stringify([...new Set(direct)]),JSON.stringify([...new Set(toolNames)]),id,user.id);
- cancelAgentGrantTransfers(id);auditGrantPolicy(id,'update');return {updated:true};
+ const next=[input.memberIds,input.scopes,direct,toolNames].map(values=>JSON.stringify([...new Set(values)].sort()));
+ const before=[existing.member_ids_json,existing.scopes_json,existing.direct_scopes_json,existing.tools_json];
+ const changed=before.some((value,i)=>JSON.stringify(JSON.parse(String(value)).sort())!==next[i]);
+ runInTransaction(db,()=>{
+  db.prepare('UPDATE agent_grants SET name=?,member_ids_json=?,scopes_json=?,direct_scopes_json=?,tools_json=? WHERE id=? AND user_id=?').run(input.name.trim(),...next,id,user.id);
+  if(changed)invalidateAgentPayloads(id);
+  auditGrantPolicy(id,'update');
+ });
+ if(changed)cleanupAgentTransfers();
+ return {updated:true};
 }
-export function revokeAgentGrant(user:RequestUser,id:string){requireAuthenticated(user);const result=getDatabase().prepare('UPDATE agent_grants SET revoked_at=? WHERE id=? AND user_id=? AND revoked_at IS NULL').run(Date.now(),id,user.id);if(result.changes){cancelAgentGrantTransfers(id);auditGrantPolicy(id,'revoke');}return {revoked:result.changes>0};}
+export function revokeAgentGrant(user:RequestUser,id:string){
+ requireAuthenticated(user);
+ const db=getDatabase();
+ const revoked=runInTransaction(db,()=>{
+  const result=db.prepare('UPDATE agent_grants SET revoked_at=? WHERE id=? AND user_id=? AND revoked_at IS NULL').run(Date.now(),id,user.id);
+  if(!result.changes)return false;
+  invalidateAgentPayloads(id);
+  auditGrantPolicy(id,'revoke');
+  return true;
+ });
+ if(revoked)cleanupAgentTransfers();
+ return {revoked};
+}
 export function loadAgentGrant(id:string):AgentGrant{
  if(!agentSettings().enabled)agentError('MCP 接入已停用',401);
  const row=getDatabase().prepare('SELECT * FROM agent_grants WHERE id=? AND revoked_at IS NULL AND expires_at>?').get(id,Date.now());

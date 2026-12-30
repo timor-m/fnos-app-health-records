@@ -281,8 +281,8 @@ install_onnxruntime_backend() {
   log "安装 OCR 备用依赖：rapidocr-onnxruntime / PyMuPDF / Pillow"
   log "提示：ONNXRuntime 首次安装需要下载 rapidocr、onnxruntime、opencv、numpy、PyMuPDF、Pillow 等多个 wheel；低速网络可能需要 10–30 分钟，日志会持续显示安装心跳。"
   "${VENV_DIR}/bin/python" -m pip install \
+    -r "${SCRIPT_DIR}/requirements-common.txt" \
     "PyMuPDF>=1.24,<2" \
-    "Pillow>=10,<12" \
     "pillow-heif>=0.16,<1" \
     "rapidocr-onnxruntime==1.4.4" \
     || fail "安装 ONNXRuntime 备用 OCR 后端失败。请检查 PyPI 网络、Python 版本和 CPU 架构 wheel 支持。"

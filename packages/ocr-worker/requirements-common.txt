@@ -1,0 +1,3 @@
+Pillow>=10,<12
+# NumPy 2.4 wheels require x86-64-v2, which some NAS CPUs and VMs lack.
+numpy<2.4; sys_platform == "linux" and platform_machine == "x86_64"

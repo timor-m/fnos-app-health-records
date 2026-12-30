@@ -2272,6 +2272,18 @@ test("parses a long gender-segmented prolactin reference in an explicit summary"
   );
 });
 
+test("weekday timestamps stay metadata without hiding measurements in other cells", () => {
+  const [rebuilt] = rebuildOcrPages([page(1, [
+    "创建时间： | 2026-01-02 09:30 星期五",
+    "创建时间：2026-01-02 09:30 周五",
+    "记录时间 | 2026年1月2日星期五",
+    "记录时间 | 2026-01-02 星期五 | 体温 | 36.5 | ℃",
+    "体温 | 36.5 | ℃",
+  ])]);
+  assert.deepEqual(rebuilt.lines.slice(0, 3).map(line => line.contentRole), ["metadata", "metadata", "metadata"]);
+  assert.deepEqual(rebuilt.lines.filter(line => line.candidate).map(line => line.index), [3, 4]);
+});
+
 test("classifies date metadata and quantitative-ultrasound device parameters independently", () => {
   const rebuilt = rebuildOcrPages([
     page(1, [
