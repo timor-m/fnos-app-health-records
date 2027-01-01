@@ -291,7 +291,7 @@ onMounted(() => {
     <section class="settings-band">
       <header>
         <Download :size="20" />
-        <div><h3>成员清单导出</h3><p>导出当前成员的报告元数据、指标和原件相对路径，适合核对与轻量迁移。</p></div>
+        <div><h3>成员清单导出</h3><p>仅导出当前成员的 JSON 清单，供核对报告和指标。清单不含原件，不能用于恢复或迁移账号。</p></div>
       </header>
       <div class="settings-form">
         <div class="form-actions">

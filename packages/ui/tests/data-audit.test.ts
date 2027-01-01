@@ -75,6 +75,15 @@ afterEach(() => {
 });
 
 describe("DataAuditSettingsPage restore notices", () => {
+  it("distinguishes member JSON from a restorable backup", async () => {
+    const wrapper = mount(DataAuditSettingsPage);
+    await flushPromises();
+    const section = wrapper.get(".settings-band");
+    expect(section.text()).toContain("当前成员的 JSON 清单");
+    expect(section.text()).toContain("不含原件，不能用于恢复或迁移账号");
+    wrapper.unmount();
+  });
+
   it("requires preflight confirmation and preserves local account permissions", async () => {
     const wrapper = mount(DataAuditSettingsPage, { attachTo: document.body });
     await flushPromises();
